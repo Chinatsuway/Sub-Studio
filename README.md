@@ -27,3 +27,7 @@ args = ["/d", "/c", "<Agent.cmd 的绝对路径>", "mcp"]
 AI 和你改的是同一张蓝图，按 `Ctrl+Z` 就能撤销。
 
 ![用同色船壳在艇底拼出 Hello](docs/mcp.webp)
+
+## 开发
+
+开发环境、模块地图、测试与打包说明见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
