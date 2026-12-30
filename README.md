@@ -10,7 +10,19 @@
 
 ## 接入 MCP
 
-把解压后的 `SubStudio` 文件夹拖给 AI，让它自己配置 MCP。
+把解压后的 `SubStudio` 文件夹拖给 AI，再把这段话发给它。
+
+```text
+帮我在当前客户端的用户级 MCP 配置里接入 SubStudio。
+找到这个文件夹里的 Agent.cmd，用它的绝对路径替换下面的占位符。
+已有同名服务就更新，保留其他配置。
+
+服务名 substudio，传输方式 stdio
+command = "cmd.exe"
+args = ["/d", "/c", "<Agent.cmd 的绝对路径>", "mcp"]
+
+接好后列出工具，调用 overview(section="status") 验证连接，告诉我结果。
+```
 
 AI 和你改的是同一张蓝图，按 `Ctrl+Z` 就能撤销。
 
