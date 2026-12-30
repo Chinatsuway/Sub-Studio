@@ -10,13 +10,7 @@
 
 ## 接入 MCP
 
-在 `SubStudio.exe` 所在目录打开 PowerShell，运行下面的命令接入 Codex。
-
-```powershell
-codex mcp add substudio -- cmd.exe /d /c "$PWD\Agent.cmd" mcp
-```
-
-其他客户端选 `stdio`，命令填 `cmd.exe`，参数依次填 `/d`、`/c`、`Agent.cmd` 的完整路径、`mcp`。
+把解压后的 `SubStudio` 文件夹拖给 AI，让它自己配置 MCP。
 
 AI 和你改的是同一张蓝图，按 `Ctrl+Z` 就能撤销。
 
