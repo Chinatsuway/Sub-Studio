@@ -369,10 +369,9 @@ export function gestures(app) {
     (ev) => {
       ev.preventDefault()
       if (drag?.type === 'control') return
-      app.autoFit = false
       view.scale(Math.exp(-clamp(ev.deltaY, -250, 250) * 0.0019), ...pos(ev))
       pointerMove(ev)
-      app.draw()
+      app.navigate()
     },
     { passive: false }
   )
@@ -566,17 +565,16 @@ export function gestures(app) {
             view.preview = change.preview
             if (drag.handle.arc) syncArcControls(change.preview.turret.limits)
             else syncRangeControls(change.operations[0])
-            view.dirty = true
+            return app.previewChange()
           }
           break
         }
         case 'pan':
-          app.autoFit = false
           view.cx = drag.cx - dx / view.zoom
           view.cy = drag.cy + dy / view.zoom
-          view.dirty = true
-          break
+          return app.navigate()
         case 'move': {
+          board.style.cursor = 'move'
           const raw = pworld(ev).map((v, i) => v - drag.world0[i])
           drag.delta = snap(raw, ev)
           if (
@@ -599,10 +597,9 @@ export function gestures(app) {
             ) {
               const [x, y, w, h] = e.rect
               view.preview = { ...e, rect: [x + drag.delta[0], y + drag.delta[1], w, h] }
-              view.dirty = true
+              return app.previewChange()
             }
           }
-          board.style.cursor = 'move'
           break
         }
         case 'place': {
@@ -629,8 +626,7 @@ export function gestures(app) {
             ...(e.turret && drag.scale ? { turret: { ...e.turret, scale: drag.nextScale } } : {}),
             attrs: { ...e.attrs, ...(drag.scale ? { Scale: drag.nextScale } : {}) },
           }
-          view.dirty = true
-          break
+          return app.previewChange()
         }
         case 'node':
           drag.world = pointer.world

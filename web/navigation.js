@@ -161,10 +161,8 @@ export function installNavigation(app, canPan, updatePointer) {
     const distance = ((fast ? 1200 : 480) * seconds) / (view.zoom * length)
     view.cx += dx * distance
     view.cy += dy * distance
-    view.dirty = true
-    app.autoFit = false
     updatePointer()
-    app.draw()
+    app.navigate()
   }
   function blocked() {
     return (

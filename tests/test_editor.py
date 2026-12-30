@@ -1533,6 +1533,30 @@ class EditorTests(unittest.TestCase):
         self.assertEqual(self.state()["selected"], [a])
         self.assertEqual(self.state()["revision"], revision)
 
+    def test_navigation_restores_full_detail(self):
+        p = self.page
+        p.evaluate("SubStudio.ready()")
+        start = self.state()
+        box = self.board.bounding_box()
+        x = box["x"] + box["width"] * 0.5
+        y = box["y"] + box["height"] * 0.5
+        p.mouse.move(x, y)
+        p.mouse.down(button="middle")
+        p.mouse.move(x + 96, y - 40, steps=5)
+        p.mouse.up(button="middle")
+        p.mouse.wheel(0, -240)
+        p.wait_for_function("z => SubStudio.state().zoom > z", arg=start["zoom"])
+        p.mouse.move(2, 2)
+        p.wait_for_timeout(320)
+        after = self.state()
+        self.assertNotEqual(after["rect"], start["rect"])
+        self.assertEqual(after["revision"], start["revision"])
+        self.assertTrue(self.board.evaluate("""async canvas => {
+            const settled = canvas.toDataURL()
+            await SubStudio.ready()
+            return settled === canvas.toDataURL()
+        }"""))
+
     def test_navigation_theme_and_shortcuts(self):
         p = self.page
         initial = self.state()
@@ -1549,7 +1573,7 @@ class EditorTests(unittest.TestCase):
 
         original = artwork()
         p.locator("#theme-toggle").click()
-        self.assertEqual(p.locator("html").get_attribute("data-theme"), "dark")
+        p.locator('html[data-theme="dark"]').wait_for()
         self.assertTrue(original == artwork(), "切换界面主题改变了画布像素")
         self.assertEqual(self.board.evaluate("canvas => getComputedStyle(canvas).filter"), "none")
 

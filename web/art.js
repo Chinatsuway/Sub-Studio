@@ -645,6 +645,7 @@ export class Art {
     this.pending = new Set()
     this.failed = new Set()
     this.tiles = new Map()
+    this.geometry = new WeakMap()
     this.tilePixels = 0
     this.frame = 0
   }
@@ -654,6 +655,7 @@ export class Art {
     this.failed.clear()
     this.pending.clear()
     this.tiles.clear()
+    this.geometry = new WeakMap()
     this.tilePixels = 0
   }
 
@@ -768,25 +770,13 @@ export class Art {
     for (const part of parts(e, prefab).sort(compare)) this.drawPart(ctx, part)
   }
 
-  drawAll(ctx, entities, prefabs, contentsById, wiring = false, lights = null) {
-    this.beginFrame()
-    const transform = ctx.getTransform()
-    const { a, d, e, f } = transform
-    const axisAligned = a > 0 && d > 0 && !transform.b && !transform.c
+  compose(entities, prefabs, contentsById, wiring, lights) {
     const list = []
     for (const entity of entities) {
       if (entity.kind !== 'Item' && entity.kind !== 'Structure') continue
       const prefab = prefabs[entity.key]
       for (const part of parts(entity, prefab, prefabs, contentsById, lights)) {
-        if (
-          axisAligned &&
-          (part.right * a + e < 0 ||
-            part.left * a + e > ctx.canvas.width ||
-            part.bottom * d + f < 0 ||
-            part.top * d + f > ctx.canvas.height)
-        )
-          continue
-        if (part.wire && part.height * a < 1) continue
+        if (!part.tint[3] || !(part.width > 0 && part.height > 0)) continue
         if (wiring) {
           if (part.wire) part.depth = 0.02
           else if (!entity.pins?.length) part.tint = [...part.tint.slice(0, 3), part.tint[3] * 0.15]
@@ -794,8 +784,29 @@ export class Art {
         list.push(part)
       }
     }
-    list.sort(compare)
-    for (const part of list) this.drawPart(ctx, part, a)
+    return list.sort(compare)
+  }
+
+  paint(ctx, list, wireScale) {
+    this.beginFrame()
+    const { a, b, c, d, e, f } = ctx.getTransform()
+    const aligned = a > 0 && d > 0 && !b && !c
+    for (const part of list) {
+      if (part.wire && part.height * (wireScale ?? a) < 1) continue
+      if (
+        aligned &&
+        (part.right * a + e < 0 ||
+          part.left * a + e > ctx.canvas.width ||
+          part.bottom * d + f < 0 ||
+          part.top * d + f > ctx.canvas.height)
+      )
+        continue
+      this.drawPart(ctx, part, a)
+    }
+  }
+
+  drawAll(ctx, entities, prefabs, contentsById) {
+    this.paint(ctx, this.compose(entities, prefabs, contentsById))
   }
 
   icon(ctx, prefab, x, y, w, h) {
@@ -841,12 +852,20 @@ export class Art {
     )
   }
 
+  shapes(e, prefab) {
+    const cached = this.geometry.get(e)
+    if (cached && cached.prefab === prefab) return cached.shapes
+    const shapes = parts(e, prefab, null, null, null)
+    this.geometry.set(e, { prefab, shapes })
+    return shapes
+  }
+
   bounds(e, prefab) {
-    return boundsOf(parts(e, prefab, null, null, null), e.rect)
+    return boundsOf(this.shapes(e, prefab), e.rect)
   }
 
   hit(e, prefab, x, y, tolerance = 0) {
-    for (const part of parts(e, prefab, null, null, null)) {
+    for (const part of this.shapes(e, prefab)) {
       if (
         x < part.left - tolerance ||
         x > part.right + tolerance ||

@@ -63,7 +63,9 @@ try {
     uv pip install --target "$temp\packages" --python "$runtime\python.exe" --require-hashes `
         -r "$temp\deps.txt" --only-binary=:all: --link-mode copy --quiet
     if ($LASTEXITCODE) { throw '安装 Python 依赖失败。' }
-    Copy-RuntimeTree "$temp\packages" "$runtime\Lib\site-packages" @("$temp\packages\bin", "test", "tests", "demos", "examples")
+    Copy-RuntimeTree "$temp\packages" "$runtime\Lib\site-packages" @(
+        "$temp\packages\bin", "test", "tests", "demos", "examples", "$temp\packages\playwright\driver\package\lib\tools\skills"
+    )
 
     $pythonExe = "$runtime\python.exe"
     $plan = & $pythonExe -E -s -B -X utf8 -m playwright install --dry-run --only-shell chromium

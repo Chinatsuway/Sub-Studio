@@ -157,8 +157,7 @@ export async function previewSelection(app, drag) {
         order: view.order.map((e) => byId[e.id]),
         overlaps: scene.result.newIssues.filter((i) => i.code === 'overlap').map((i) => i.ids),
       }
-      view.dirty = true
-      app.draw()
+      app.previewChange()
     }
   } catch (err) {
     if (view.transformDrag === drag) {

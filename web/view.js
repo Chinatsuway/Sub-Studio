@@ -149,7 +149,11 @@ export class View {
     this.labels = []
   }
   bind(scene, catalog, reset = true) {
+    if (this.scene?.document !== scene.document || this.prefabs !== catalog.prefabs) this.batch?.clear()
     this.scene = scene
+    this.navigating = false
+    this.ships = null
+    this.panLayer = null
     this.analysis = null
     this.availableMounts = null
     this.turretArc = null
@@ -249,7 +253,7 @@ export class View {
     const b = this.world(x, y)
     this.cx += a[0] - b[0]
     this.cy += a[1] - b[1]
-    this.dirty = true
+    this.refine = true
   }
   focus(ids) {
     const list = ids
@@ -393,41 +397,107 @@ export class View {
     line(g, [6, 10], [15, 10], '#6a8893')
     line(g, [10, 6], [10, 15], '#6a8893')
   }
-  artwork() {
-    const g = this.base.getContext('2d')
-    g.setTransform(this.ratio, 0, 0, this.ratio, 0, 0)
-    g.clearRect(0, 0, this.w, this.h)
-    this.background(g)
-    g.save()
-    g.translate(...this.screen(0, 0))
-    g.scale(this.zoom, this.zoom)
-    g.imageSmoothingQuality = this.zoom < 1 ? 'high' : 'low'
+  compose() {
     const visuals = (entities) =>
       entities.filter(
         (e) =>
           this.visible(e) &&
           (!e.wire || (!this.analysis?.wires && e.id !== this.movingWire && this.layerVisible('@Wire')))
       )
-    const litShips = []
-    const paint = (entities, byId, pos) => {
+    const group = (entities, byId, pos) => {
       const lights = this.lighting ? [] : null
-      this.art.drawAll(g, entities, this.prefabs, byId, this.wiring, lights)
-      if (lights) litShips.push({ entities, byId, pos, lights })
+      const parts = this.art.compose(entities, this.prefabs, byId, this.wiring, lights)
+      return { entities, byId, pos, lights, parts }
     }
-    for (const ship of this.children) {
-      g.save()
-      g.translate(ship.pos[0], -ship.pos[1])
-      paint(visuals(ship.entities), ship.byId, ship.pos)
-      g.restore()
-    }
-    const display = visuals(this.draftScene?.entities ?? this.transformed?.entities ?? this.scene.entities)
+    const ships = this.children.map((ship) => group(visuals(ship.entities), ship.byId, ship.pos))
+    const scene = this.draftScene ?? this.transformed ?? this.scene
+    const display = visuals(scene.entities)
     const i = this.preview ? display.findIndex((e) => e.id === this.preview.id) : -1
     if (i >= 0) display[i] = this.preview
-    paint(display, this.draftScene?.byId ?? this.transformed?.byId ?? this.byId, [0, 0])
+    ships.push(group(display, scene.byId ?? this.byId, [0, 0]))
+    return ships
+  }
+  paintShips(g) {
+    for (const { parts, pos: [x, y] } of this.ships) {
+      g.save()
+      g.translate(x, -y)
+      this.art.paint(g, parts, this.zoom * this.ratio)
+      g.restore()
+    }
+  }
+  pan(g) {
+    if (this.batch?.draw(this, g)) {
+      this.panLayer = null
+      return
+    }
+    const { w, h, cx, cy, zoom, ratio } = this
+    if (this.preview || this.transformed) {
+      g.translate(...this.screen(0, 0))
+      g.scale(zoom, zoom)
+      g.imageSmoothingQuality = 'low'
+      this.paintShips(g)
+      return
+    }
+    let layer = this.panLayer
+    if (
+      !layer ||
+      zoom < layer.minZoom ||
+      zoom >= layer.maxZoom ||
+      w / zoom + 2 * Math.abs(cx - layer.cx) > layer.width ||
+      h / zoom + 2 * Math.abs(cy - layer.cy) > layer.height
+    ) {
+      const pad = 1.5
+      const density = Math.min(ratio, 4096 / (pad * Math.max(w, h)), Math.sqrt(6000000 / (w * h)) / pad)
+      const scale = density * zoom
+      const image = layer?.image ?? new OffscreenCanvas(Math.ceil(w * pad * density), Math.ceil(h * pad * density))
+      const ctx = image.getContext('2d', { willReadFrequently: true })
+      ctx.resetTransform()
+      ctx.clearRect(0, 0, image.width, image.height)
+      ctx.setTransform(scale, 0, 0, scale, image.width / 2 - cx * scale, image.height / 2 + cy * scale)
+      this.paintShips(ctx)
+      let minZoom = 0
+      let maxZoom = zoom * 1.65
+      if (this.layerVisible('@Wire')) {
+        for (const ship of this.ships) {
+          for (const part of ship.parts) {
+            if (!part.wire) continue
+            const limit = 1 / (part.height * ratio)
+            if (zoom >= limit) minZoom = Math.max(minZoom, limit)
+            else maxZoom = Math.min(maxZoom, limit)
+          }
+        }
+      }
+      layer = this.panLayer = {
+        image,
+        cx,
+        cy,
+        minZoom,
+        maxZoom,
+        width: image.width / scale,
+        height: image.height / scale,
+      }
+    }
+    const [x, y] = this.screen(layer.cx, layer.cy)
+    const width = layer.width * zoom
+    const height = layer.height * zoom
+    g.drawImage(layer.image, x - width / 2, y - height / 2, width, height)
+  }
+  artwork(g) {
+    g.setTransform(this.ratio, 0, 0, this.ratio, 0, 0)
+    g.clearRect(0, 0, this.w, this.h)
+    this.background(g)
+    g.save()
+    if (this.navigating) this.pan(g)
+    else {
+      g.translate(...this.screen(0, 0))
+      g.scale(this.zoom, this.zoom)
+      g.imageSmoothingQuality = this.zoom < 1 ? 'high' : 'low'
+      this.paintShips(g)
+    }
     g.restore()
     if (this.lighting) {
       this.lightMap ??= new LightMap()
-      this.lightMap.rebuild(this, litShips)
+      this.lightMap.rebuild(this, this.ships)
       if (!this.lightMap.animated && !this.transparent) this.lightMap.apply(this, g)
     } else this.lightMap = null
     if (!this.wiring && ['wires', 'rooms', 'paths'].includes(this.mode)) {
@@ -438,6 +508,7 @@ export class View {
     this.dirty = false
   }
   overlays(g) {
+    if (!this.wiring && !this.shown.size && !['rooms', 'paths', 'wires'].includes(this.mode)) return
     const { order, byId } = this.transformed ?? this
     if (this.wiring) {
       for (const e of order) {
@@ -455,10 +526,9 @@ export class View {
     }
     for (const e of order) {
       if (!this.visible(e) || !this.overlay(e)) continue
-      const r = this.pixels(e.rect)
       if (e.kind === 'Hull' || e.kind === 'Gap') {
         const c = types[e.kind]
-        box(g, r, c, e.kind === 'Gap' ? 2 : 1.5, c + (e.kind === 'Gap' ? '45' : '19'))
+        box(g, this.pixels(e.rect), c, e.kind === 'Gap' ? 2 : 1.5, c + (e.kind === 'Gap' ? '45' : '19'))
       } else if (e.kind === 'WayPoint') {
         const a = this.screen(...center(e.rect))
         for (const other of e.links) {
@@ -737,11 +807,23 @@ export class View {
   }
   draw() {
     if (!this.scene || !this.w || !this.h) return
-    if (this.dirty) this.artwork()
     const g = this.ctx
-    g.setTransform(1, 0, 0, 1, 0, 0)
-    g.clearRect(0, 0, this.canvas.width, this.canvas.height)
-    g.drawImage(this.base, 0, 0)
+    if (this.dirty) {
+      this.panLayer = null
+      this.ships = this.compose()
+    }
+    if (this.navigating) {
+      this.artwork(g)
+    } else {
+      if (this.dirty || this.refine) {
+        this.artwork(this.base.getContext('2d'))
+        this.batch?.prepare(this)
+      }
+      this.refine = false
+      g.setTransform(1, 0, 0, 1, 0, 0)
+      g.clearRect(0, 0, this.canvas.width, this.canvas.height)
+      g.drawImage(this.base, 0, 0)
+    }
     if (this.lightMap && (this.lightMap.animated || this.transparent)) this.lightMap.apply(this, g)
     g.setTransform(this.ratio, 0, 0, this.ratio, 0, 0)
     this.labels = []
@@ -797,6 +879,7 @@ export class View {
     this.drawRulers(g)
   }
   async finish() {
+    this.navigating = false
     this.draw()
     await this.art.ready()
     this.dirty = true

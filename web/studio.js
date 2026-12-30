@@ -13,6 +13,7 @@ import { loadGameUI } from './game-ui.js'
 import { Art, flag } from './art.js'
 import { $, $$, esc, icon, types, popup, toast, close, copyText, tipEvent } from './ui.js'
 import { View, modes } from './view.js'
+import { SpriteBatch } from './sprite-batch.js'
 import { arcInfo } from './turret.js'
 import { pivotOf } from './transform.js'
 import { openLayout } from './auto-layout.js'
@@ -54,9 +55,12 @@ const art = new Art(() => {
   draw()
 })
 const view = new View(board, art)
+if (!agentWindow) view.batch = new SpriteBatch()
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)')
 const app = {
   view,
+  navigate,
+  previewChange,
   syncPanels() {
     refreshLeft()
     renderRight()
@@ -127,6 +131,25 @@ async function run(fn) {
     notifyError(err)
     if (!(err.status || err instanceof SyntaxError)) console.warn(err)
   }
+}
+let settleTimer
+function navigate() {
+  app.autoFit = false
+  drawMotion()
+}
+function previewChange() {
+  view.dirty = true
+  drawMotion()
+}
+function drawMotion() {
+  view.navigating = true
+  view.refine = true
+  clearTimeout(settleTimer)
+  settleTimer = setTimeout(() => {
+    view.navigating = false
+    draw()
+  }, 110)
+  draw()
 }
 function draw() {
   if (!frame)
@@ -814,7 +837,7 @@ async function action(a, el) {
   }
   if (['in', 'out', 'actual'].includes(a)) {
     view.scale(a === 'actual' ? 1 / view.zoom : a === 'in' ? 1.25 : 0.8)
-    app.autoFit = false
+    navigate()
   }
   if (a === 'search') return searchParts()
   if (a === 'object-search') return objectSearch()

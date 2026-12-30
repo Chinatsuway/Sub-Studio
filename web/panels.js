@@ -528,15 +528,13 @@ export function minimap() {
   const w = c.clientWidth,
     h = c.clientHeight,
     t = devicePixelRatio
-  c.width = w * t
-  c.height = h * t
-  const g = c.getContext('2d')
-  g.scale(t, t)
+  if (c.width !== Math.floor(w * t)) c.width = w * t
+  if (c.height !== Math.floor(h * t)) c.height = h * t
   const [x, y, rw, rh] = app.scene.bounds,
     z = Math.min((w - 18) / Math.max(rw, 1), (h - 16) / Math.max(rh, 1))
   const ox = (w - rw * z) / 2 - x * z,
     oy = (h - rh * z) / 2 + y * z
-  const key = [app.scene.session, app.scene.revision, c.width, c.height, ...view.hidden].join('/')
+  const key = [app.scene.session, app.scene.revision, app.scene.scope, c.width, c.height, ...view.hidden].join('/')
   if (mini?.key !== key || mini.loading) {
     const pic = document.createElement('canvas')
     pic.width = c.width
@@ -566,13 +564,21 @@ export function minimap() {
         if (mini.key === key && mini.loading) minimap()
       })
   }
-  g.drawImage(mini.pic, 0, 0, w, h)
-  if (view.byId[view.hover]?.kind === 'Hull') {
-    const [a, b, l, k] = view.byId[view.hover].rect
-    g.globalAlpha = 0.68
-    g.fillStyle = getComputedStyle(c).getPropertyValue('--accent')
-    g.fillRect(ox + a * z, oy - b * z, l * z, k * z)
-    g.globalAlpha = 1
+  const room = view.byId[view.hover]?.kind === 'Hull' ? view.byId[view.hover] : null
+  if (mini.canvas !== c || mini.room !== room) {
+    const g = c.getContext('2d')
+    g.setTransform(t, 0, 0, t, 0, 0)
+    g.clearRect(0, 0, w, h)
+    g.drawImage(mini.pic, 0, 0, w, h)
+    if (room) {
+      const [a, b, l, k] = room.rect
+      g.globalAlpha = 0.68
+      g.fillStyle = getComputedStyle(c).getPropertyValue('--accent')
+      g.fillRect(ox + a * z, oy - b * z, l * z, k * z)
+      g.globalAlpha = 1
+    }
+    mini.canvas = c
+    mini.room = room
   }
   const [a, b, l, k] = view.rect
   const X = Math.max(1, ox + a * z),
@@ -586,11 +592,9 @@ export function minimap() {
   c.onpointerdown = (ev) => {
     c.setPointerCapture(ev.pointerId)
     const pan = (event) => {
-      app.autoFit = false
       view.cx = (event.offsetX - ox) / z
       view.cy = (oy - event.offsetY) / z
-      view.dirty = true
-      app.draw()
+      app.navigate()
     }
     pan(ev)
     c.onpointermove = pan
@@ -659,8 +663,7 @@ function previewLevel(slider) {
     components[i < 0 ? components.length : i] = { ...row, effective: { ...row.effective, color: rgba } }
     view.preview = { ...e, components }
   } else view.preview = { ...e, attrs: { ...e.attrs, [field]: input.value } }
-  view.dirty = true
-  app.draw()
+  app.previewChange()
   return input
 }
 

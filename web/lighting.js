@@ -149,7 +149,7 @@ function hullAmbient(room) {
 export class LightMap {
   rebuild(view, ships) {
     const signature = [view.mode, ...view.hidden].join('/')
-    const preview = view.transformed ?? view.preview
+    const preview = view.draftScene ?? view.transformed ?? view.preview
     if (this.scene !== view.scene || this.signature !== signature || this.preview !== preview) {
       this.scene = view.scene
       this.signature = signature
