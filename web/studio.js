@@ -723,11 +723,14 @@ async function action(a, el) {
   if (a === 'packages') return dlg.packages()
   if (a === 'save' || a === 'save-as') {
     await finishEditing()
-    return dlg.save('save', a === 'save-as')
+    const showOptions = !!el && ['Player', 'Shuttle', 'OutpostModule'].includes(app.scene.mainKind)
+    return dlg.save('save', a === 'save-as' || showOptions)
   }
-  if (a === 'download' || a === 'publish') return dlg.save(a === 'publish' ? 'publish' : 'export')
+  if (a === 'download' || a === 'publish' || a === 'pack') {
+    await finishEditing()
+    return dlg.save(a === 'download' ? 'export' : a)
+  }
   if (a === 'png') return dlg.screenshot()
-  if (a === 'pack') return dlg.save('pack')
   if (a === 'export')
     return popup(el, [
       ['save-as', 'file-plus-2', '另存为项目', 'Ctrl+Shift+S'],

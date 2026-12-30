@@ -1,4 +1,5 @@
 import { firingGeometry } from './firing-geometry.js'
+import { line } from './art.js'
 import { clamp } from './math.js'
 
 export { isWeaponTurret, mountChoices } from './firing-geometry.js'
@@ -82,15 +83,6 @@ function stroke(g, path, color, width) {
   g.strokeStyle = color
   g.lineWidth = width
   g.stroke(path)
-}
-
-function line(g, a, b, color, width) {
-  g.beginPath()
-  g.moveTo(...a)
-  g.lineTo(...b)
-  g.strokeStyle = color
-  g.lineWidth = width
-  g.stroke()
 }
 
 function tag(g, view, taken, anchor, text, color, normal, margin = 12) {

@@ -585,7 +585,7 @@ def _free_y(dx, target, limits, forbidden):
 
 
 def _offsets(plan, rects, columns, obstacles, room):
-    left, top, width, height = union(plan.values())
+    left, _, width, height = union(plan.values())
     xmin, xmax = -inf, inf
     if room:
         x, y, w, h = room

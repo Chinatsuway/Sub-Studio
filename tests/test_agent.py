@@ -214,6 +214,12 @@ class AgentTests(unittest.TestCase):
             self.assertEqual(preview["lightTime"], 0.25)
             self.assertEqual(stamp(await call("overview")), stamp(initial))
             before = await call("document", action="open", key=source["key"], **stamp(initial))
+            settings = await call("save_options")
+            self.assertGreaterEqual(settings["ship"]["minPrice"], 1000)
+            proposal = await call("save_options", ship={"price": 98765}, **stamp(before))
+            self.assertEqual(proposal["ship"]["price"], 98765)
+            self.assertFalse(proposal["committed"])
+            self.assertEqual(stamp(before), stamp(await call("overview")))
             before = await self._turret_trial(call, before)
             cabinets = await call("search", q="mediumwindowedsteelcabinet", contained=False)
             cabinet = cabinets["items"][0]["id"]

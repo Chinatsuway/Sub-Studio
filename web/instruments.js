@@ -179,7 +179,7 @@ function markup(kind, app, e, a) {
     case 'fabricator':
     case 'deconstructor':
       return `<div class="fabrication"></div>
-        <div class="machine-store production-slots">${inventorySlots(e, app.view, true, true)}</div>`
+        <div class="production-slots">${inventorySlots(e, app.view, true, true)}</div>`
     case 'custominterface':
       return customControls(e)
     default:

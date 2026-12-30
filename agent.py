@@ -76,6 +76,7 @@ INSTRUCTIONS = (
     "extract_submarine(path) 预览单人或联机战役的主艇。明确要求提取时才指定 destination 为 desktop 或 local。"
     "用 overview(section='mods') 读取已安装内容包。apply_mods 默认只改编辑器，玩家明确要求同步游戏时才设置 writeGame=true。"
     "用 overview(section='diagnose') 检查舱室、路径点和接线，修复后复查。"
+    "保存前用 save_options 读取售价、初始配备或港口建设条件。港口模块用 document 的 publish 或导出 ZIP。"
     "issues 为待处理项，unimportantIssues 是玩家标为不重要的检查项，默认保留玩家的设计。"
     "只有明确要求持久化时才调用 document 的 save、export 或 publish。"
 )
@@ -101,6 +102,15 @@ def schema():
         "coordinates": "矩形以左上角为原点，中心为 [x+w/2,y-h/2]。位置取整数。"
         "路径点 x,y 是 16×16 矩形的左上角，中心为 [x+8,y-8]。修改前按当前 scope 检查 ID。",
         "modes": MODES,
+        "saveOptions": [
+            {"action": "save_options"},
+            {"action": "save_options", **stamp, "ship": {"price": 25000, "ismanuallyoutfitted": True}},
+            {"action": "save_options", **stamp, "harbor": {
+                "enabled": True, "category": "medical", "price": 680, "timeStepsToBuild": 3,
+                "materials": [{"item": "steel", "amount": 5}], "requiredResearch": "sterilefacilities",
+                "maxCountPerCategory": 2,
+            }},
+        ],
         "canvas": f"http://127.0.0.1:{os.environ.get('SUBSTUDIO_PORT', '18470')}/?agent=1",
         "survey": [
             {"action": "survey"},
@@ -491,6 +501,7 @@ class Client:
             raise ValueError("查看指定蓝图库项目时，不能同时预演修改或使用 palette 模式。")
         readonly = {
             "settings",
+            "save_options",
             "trace",
             "survey",
             "overview",
@@ -507,9 +518,14 @@ class Client:
             "scene",
             "snapshot",
         }
-        if action not in readonly or "operations" in data or (action=="settings" and "changes" in data):
+        if (
+            action not in readonly
+            or "operations" in data
+            or (action == "settings" and "changes" in data)
+            or (action == "save_options" and any(k in data for k in ("ship", "harbor", "description")))
+        ):
             _stamp(data)
-        if action in ("edit", "generate") and not isinstance(data.setdefault("dryRun", True), bool):
+        if action in ("edit", "generate", "save_options") and not isinstance(data.setdefault("dryRun", True), bool):
             raise ValueError("dryRun 应为布尔值。使用 true 预演，false 提交。")
         if action == "snapshot" and data.get("mode") == "palette":
             keys = data.get("keys")
@@ -992,10 +1008,35 @@ def mcp_server():
     @app.tool(
         annotations=change,
         description=(
+            "不传参数读取主蓝图的保存选项。修改只传变动字段和 session、revision，默认预演，dryRun=false 提交并支持撤销。\n"
+            "潜艇或穿梭艇传 ship，如 {price:25000,ismanuallyoutfitted:true}。minPrice 和 factions 只读。\n"
+            "站点模块传 harbor。enabled 开启港口建设，category 分类，price 建造价格，timeStepsToBuild 工作班次，"
+            "materials 为 [{item:'steel',amount:5}]，requiredResearch 为单项科技 ID 或空串，"
+            "maxCountPerCategory 是同类上限或 null。返回分类、科技、外接方向和问题。材料可用 search 查 prefabs。\n"
+            "document(save) 保存项目，document(publish) 导出可购买模块。"
+        ),
+    )
+    async def save_options(
+        ship: dict[str, Any] | None = None,
+        harbor: dict[str, Any] | None = None,
+        description: str | None = None,
+        session: str | None = None,
+        revision: int | None = None,
+        dryRun: bool = True,
+    ) -> dict[str, Any]:
+        return await client.call(_compact(dict(
+            action="save_options", ship=ship, harbor=harbor, description=description,
+            session=session, revision=revision, dryRun=dryRun,
+        )))
+
+    @app.tool(
+        annotations=change,
+        description=(
             "open 用蓝图库 key 打开，new 用 name、kind 创建，import 从本机 path 读取 .sub。\n"
             "close 关闭当前蓝图。仅 discard=true 才丢弃未保存内容。scope=-1 编辑主艇，0 起编辑关联艇。undo/redo 撤销或重做，reload 刷新 Mod。\n"
             "save 保存项目与 Skins。export 按 path 导出 .sub 或 .zip，依赖自定义贴图时请选择 .zip。\n"
-            "publish 将蓝图及贴图写入游戏的本地 Mod 目录，\n"
+            "save、publish、export 可直接附带 save_options 中的 ship 或 harbor 改动。"
+            "publish 将蓝图、贴图及已启用的港口建设配置写入游戏 LocalMods，港口建设也可导出完整 .zip。\n"
             "update=true 才更新当前打开的本地包。请在明确要求时保存或更新。"
         ),
     )
@@ -1012,7 +1053,13 @@ def mcp_server():
         path: str | None = None,
         discard: bool = False,
         update: bool = False,
+        ship: dict[str, Any] | None = None,
+        harbor: dict[str, Any] | None = None,
+        description: str | None = None,
     ) -> dict[str, Any]:
+        configured = ship is not None or harbor is not None or description is not None
+        if configured and action not in ("save", "publish", "export"):
+            raise ValueError("请在保存或导出时提供设置。")
         return await client.call(
             _compact(
                 dict(
@@ -1026,6 +1073,9 @@ def mcp_server():
                     path=path,
                     discard=discard,
                     update=update,
+                    ship=ship,
+                    harbor=harbor,
+                    description=description,
                 )
             )
         )

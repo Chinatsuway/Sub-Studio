@@ -792,6 +792,46 @@ class EditorTests(unittest.TestCase):
             self.assertEqual(el.input_value(), text)
         self.assertTrue(p.locator('[data-component="Terminal"][data-field="welcomemessage0"]').is_checked())
 
+    def test_ship_sale_dialog_and_quick_save(self):
+        p = self.page
+        p.locator('[data-action="save"]').click()
+        p.locator("#save-name").fill("配备测试艇")
+        p.locator("#save-price").fill("28450")
+        p.locator("#save-ismanuallyoutfitted").check()
+        p.locator("#modal .save-more summary").first.click()
+        p.locator("#save-recommendedcrewsizemin").fill("8")
+        p.locator("#save-recommendedcrewsizemax").fill("12")
+        p.locator("#confirm").click()
+        p.locator("#modal").wait_for(state="hidden")
+        self.board.focus()
+        p.keyboard.press("Control+s")
+        self.wait_state(dirty=False)
+        self.assertFalse(p.locator("#modal").is_visible())
+        p.locator('[data-action="save"]').click()
+        self.assertEqual(p.locator("#save-price").input_value(), "28450")
+        self.assertTrue(p.locator("#save-ismanuallyoutfitted").is_checked())
+        self.assertEqual(p.locator("#save-recommendedcrewsizemin").input_value(), "8")
+        self.assertEqual(p.locator("#save-recommendedcrewsizemax").input_value(), "12")
+
+    def test_harbor_module_draft(self):
+        p = self.page
+        self.call("new", name="港口草稿", kind="OutpostModule", discard=True)
+        p.locator('[data-action="save"]').click()
+        p.locator("#save-HarborSale").check()
+        self.assertTrue(p.locator("#save-publish").is_visible())
+        p.locator("#save-HarborCategory").select_option("medical")
+        p.locator("#save-BuildSteps").fill("3")
+        p.locator("#add-cost").click()
+        p.locator("#cost-search").fill("steel")
+        p.locator('[data-material="steel"]').click()
+        p.locator('[data-cost="steel"] input').fill("4")
+        p.locator("#confirm").click()
+        p.locator("#modal").wait_for(state="hidden")
+        settings = self.call("save_options")["harbor"]
+        self.assertEqual(settings["category"], "medical")
+        self.assertEqual(settings["timeStepsToBuild"], 3)
+        self.assertEqual(settings["materials"], [dict(item="steel", amount=4)])
+
     def test_numeric_edit_survives_tab_and_save_shortcut(self):
         p = self.page
         (item,) = self.add_entities(dict(op="add", identifier="junctionbox", x=20, y=880))

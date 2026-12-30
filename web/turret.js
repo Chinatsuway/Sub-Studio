@@ -1,4 +1,4 @@
-import { turretPose } from './art.js'
+import { line, turretPose } from './art.js'
 import { clamp } from './math.js'
 
 const rad = Math.PI / 180
@@ -102,15 +102,6 @@ export function arcInfo(arc, dx = 0, dy = 0) {
   }
 }
 
-function line(g, a, b, color, width = 1.25) {
-  g.beginPath()
-  g.moveTo(...a)
-  g.lineTo(...b)
-  g.strokeStyle = color
-  g.lineWidth = width
-  g.stroke()
-}
-
 function tag(g, text, pos, side, view, highlight) {
   g.font = 'bold 12px "Cascadia Mono",Consolas,"Microsoft YaHei UI",monospace'
   const w = Math.ceil(g.measureText(text).width) + 14
@@ -155,16 +146,16 @@ export function drawArc(g, view, arc) {
     }
   }
   g.setLineDash([6, 5])
-  line(g, origin, handles.center, '#99f8d2b5')
+  line(g, origin, handles.center, '#99f8d2b5', 1.25)
   g.setLineDash([])
-  if (fixed || full) line(g, origin, polar(origin, start, r), mint)
+  if (fixed || full) line(g, origin, polar(origin, start, r), mint, 1.25)
   for (const [k, ang] of [
     ['min', start],
     ['max', end],
   ]) {
     const pt = handles[k]
     const at = polar(origin, ang, r)
-    if (Math.hypot(pt[0] - at[0], pt[1] - at[1]) > 2) line(g, pt, at, mint)
+    if (Math.hypot(pt[0] - at[0], pt[1] - at[1]) > 2) line(g, pt, at, mint, 1.25)
   }
   for (const [k, pt] of Object.entries(handles)) {
     const active = hot === 'arc-' + k

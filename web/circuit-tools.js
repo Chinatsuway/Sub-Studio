@@ -58,7 +58,8 @@ function drawGraph(g, view, layout, before, focus) {
     g.beginPath()
     for (const [i, p] of nodes.entries()) {
       const [x, y] = view.screen(...p)
-      i ? g.lineTo(x, y) : g.moveTo(x, y)
+      if (i) g.lineTo(x, y)
+      else g.moveTo(x, y)
     }
     g.strokeStyle = '#02111a'
     g.lineWidth = 4

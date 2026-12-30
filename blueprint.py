@@ -285,7 +285,8 @@ class Library:
             raise ValueError("蓝图未附带预览图。")
         return base64.b64decode(value)
 
-    def publish(self, root, version: str, source: Path | None, stamp, update: bool, skins=()) -> Path:
+    def publish(self, root, version: str, source: Path | None, stamp, update: bool, skins=(), *,
+                purchase=None, harbor_stamp=None) -> Path:
         name = validate_name(root.get("name", ""))
         package = self.locals / name
         target = package / f"{name}.sub"
@@ -305,19 +306,24 @@ class Library:
                 from skinpack import check_local_artwork
 
                 check_local_artwork(self.game, source.parent, skins)
-            atomic_save(source, encode(root), replace=True)
+            if purchase:
+                from harbor import update_package
+
+                update_package(source, root, purchase, harbor_stamp, encode(root))
+            else:
+                atomic_save(source, encode(root), replace=True)
             return source
         self.locals.mkdir(exist_ok=True)
         if package.exists():
             raise ValueError("本地已有同名 Mod，请改用新名称。")
         with tempfile.TemporaryDirectory(dir=self.locals, prefix=".substudio-") as staging:
             stage = Path(staging) / name
-            write_package(stage, root, version, skins)
+            write_package(stage, root, version, skins, purchase)
             stage.rename(package)
         return target
 
 
-def write_package(stage, root, version, skins):
+def write_package(stage, root, version, skins, purchase=None):
     name = validate_name(root.get("name", ""))
     stage.mkdir()
     tag = FILES["Player" if kind_of(root) == "Shuttle" else kind_of(root)]
@@ -330,15 +336,21 @@ def write_package(stage, root, version, skins):
         for kind, path in write_pack(stage, skins):
             ET.SubElement(manifest, kind, file=path)
     ET.SubElement(manifest, tag, file=f"%ModDir%/{name}.sub")
+    if purchase:
+        from harbor import documents, register
+
+        register(manifest)
+        for filename, data in documents(root, purchase).items():
+            (stage / filename).write_bytes(data)
     (stage / (name + ".sub")).write_bytes(encode(root))
     ET.ElementTree(manifest).write(stage / "filelist.xml", encoding="utf-8", xml_declaration=True)
 
 
-def package_zip(root, version, skins):
+def package_zip(root, version, skins, purchase=None):
     buf = io.BytesIO()
     with tempfile.TemporaryDirectory(prefix="SubStudio-zip-") as folder:
         stage = Path(folder) / validate_name(root.get("name", ""))
-        write_package(stage, root, version, skins)
+        write_package(stage, root, version, skins, purchase)
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as archive:
             for file in stage.rglob("*"):
                 if file.is_file():

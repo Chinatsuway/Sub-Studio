@@ -6,6 +6,15 @@ const ZERO = [0, 0]
 const ONE = [1, 1]
 const CENTER = [0.5, 0.5]
 
+export function line(g, a, b, color, width = 1) {
+  g.lineWidth = width
+  g.strokeStyle = color
+  g.beginPath()
+  g.moveTo(...a)
+  g.lineTo(...b)
+  g.stroke()
+}
+
 function pair(value, fallback = ZERO) {
   if (value == null) return fallback
   const [x, y] = Array.isArray(value) ? value : value.split(',')

@@ -1,3 +1,4 @@
+import { line } from './art.js'
 import { LightMap } from './lighting.js'
 import { arcFor, arcHandles, arcInfo, drawArc } from './turret.js'
 import { rangeGuide, rangeBounds } from './ranges.js'
@@ -69,14 +70,6 @@ const text = '12px "Segoe UI", "Microsoft YaHei UI", sans-serif'
 const mono = '11px Consolas, monospace'
 const priority =
   /^(reactor\d*|engine|largeengine|navterminal|pump|smallpump|junctionbox|fabricator|deconstructor|supercapacitor|coilgun|chaingun|railgun|oxygengenerator|battery|sonarmonitor|dockinghatch|dockingport|medfabricator|shuttleengine|shuttlenavterminal)$/
-function line(g, a, b, color, width = 1) {
-  g.lineWidth = width
-  g.strokeStyle = color
-  g.beginPath()
-  g.moveTo(...a)
-  g.lineTo(...b)
-  g.stroke()
-}
 function box(g, [x, y, w, h], color, width = 1, fill) {
   if (fill) {
     g.fillStyle = fill

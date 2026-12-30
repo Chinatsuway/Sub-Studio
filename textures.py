@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import json
 from contextlib import ExitStack
 from copy import copy, deepcopy
 from io import BytesIO
@@ -48,9 +49,10 @@ def _asset_stamps(directory):
     from skinpack import project_files
 
     folder = directory / "Skins"
-    if not (folder / "index.json").is_file():
-        return {}
-    return {name: file_stamp(folder / name) for name in project_files(directory) if (folder / name).is_file()}
+    files = [directory / "Harbor.json"]
+    if (folder / "index.json").is_file():
+        files.extend(folder / name for name in project_files(directory))
+    return {path.relative_to(directory): file_stamp(path) for path in files if path.is_file()}
 
 
 def source_image(catalog, skins, args):
@@ -157,7 +159,7 @@ class Textures:
             return
         folder = asset_folder(path)
         self._saved_files = _asset_stamps(folder)
-        if not self._saved_files:
+        if not (folder / "Skins/index.json").is_file():
             folder = path.parent
             if not (folder / "Skins/index.json").is_file():
                 return
@@ -202,11 +204,12 @@ class Textures:
         keys = _identifiers(root)
         return [skin for key, skin in self.skins.items() if key in keys]
 
-    def save(self, path, root, replace, data):
+    def save(self, path, root, replace, data, harbor=None):
         target = asset_folder(path)
         skins = self.used(root)
         folder = target / "Skins"
-        if not skins and not (replace and self._saved_files) and not (folder / "index.json").is_file():
+        has_assets = (folder / "index.json").is_file() or (target / "Harbor.json").exists()
+        if not skins and not harbor and not (replace and self._saved_files) and not has_assets:
             atomic_save(path, data, replace=replace)
             self._saved_files = {}
             return
@@ -220,27 +223,32 @@ class Textures:
         if replace and existing != self._saved_files:
             raise ValueError("项目素材已被外部修改或删除，请使用新名称另存。")
         with TemporaryDirectory(prefix=".substudio-", dir=path.parent) as staging:
-            stage = Path(staging)
-            write_pack(stage, skins)
+            stage = Path(staging) / "assets"
+            stage.mkdir()
+            if skins:
+                write_pack(stage, skins)
+            if harbor:
+                (stage / "Harbor.json").write_text(json.dumps(harbor, ensure_ascii=False, indent=2), encoding="utf-8")
             saved = _asset_stamps(stage)
             for name in saved.keys() - existing.keys():
-                if (folder / name).exists():
+                if (target / name).exists():
                     raise ValueError(f"项目的素材文件已被占用，请另存为其他名称 · {name}")
             with ExitStack() as rollback:
-                for directory in (target, folder):
+                for directory in ([target, folder] if skins else [target]):
                     if not directory.exists():
                         directory.mkdir()
                         rollback.callback(directory.rmdir)
                 for name in existing:
-                    (folder / name).rename(stage / name)
-                    rollback.callback((stage / name).rename, folder / name)
-                for name in sorted(saved, key=lambda n: n == "index.json"):
-                    (stage / "Skins" / name).rename(folder / name)
-                    rollback.callback((folder / name).unlink)
+                    old = Path(staging) / name.name
+                    (target / name).rename(old)
+                    rollback.callback(old.rename, target / name)
+                for name in sorted(saved, key=lambda n: n.name == "index.json"):
+                    (stage / name).rename(target / name)
+                    rollback.callback((target / name).unlink)
                 atomic_save(path, data, replace=replace)
                 rollback.pop_all()
             self._saved_files = saved
-            if not saved and not any(folder.iterdir()):
+            if not skins and folder.is_dir() and not any(folder.iterdir()):
                 folder.rmdir()
-                if not any(target.iterdir()):
-                    target.rmdir()
+            if not saved and not any(target.iterdir()):
+                target.rmdir()

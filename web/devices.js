@@ -119,7 +119,7 @@ export function connections(app, e) {
           ${icon(p.power ? 'zap' : p.direction === 'output' ? 'arrow-right' : 'arrow-left', 15)}<span class="truncate">${esc(p.label || p.name)}</span>
           <code>${p.wires.length}/${p.maxWires}</code></button>
       </div>
-      ${attached ? `<div class="pin-wires">${attached}</div>` : ''}
+      ${attached ? `<div>${attached}</div>` : ''}
     </div>`
     })
     .join('')

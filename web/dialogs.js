@@ -25,6 +25,7 @@ import {
 import { call, guard } from './client.js'
 import { modes } from './view.js'
 import { modLoader } from './mods.js'
+import { initSaveFields, saveFields } from './save-options.js'
 
 let app
 const cancel = actionBtn('close', '', '取消', '', 'outline')
@@ -510,9 +511,9 @@ export function properties() {
     close()
   })
 }
-async function persist(mode, name, update = false) {
+async function persist(mode, name, update = false, settings = {}) {
   const scene = app.scene,
-    params = { ...guard(scene), name, update }
+    params = { ...guard(scene), name, update, ...settings }
   if (['Player', 'Shuttle'].includes(scene.mainKind)) {
     const image = await call('snapshot', {
       ...guard(scene),
@@ -532,7 +533,9 @@ async function persist(mode, name, update = false) {
     toast('已生成 ' + file)
   } else {
     await app.refresh()
-    toast((mode === 'publish' ? '已导出本地 Mod · ' : '已保存项目 · ') + response.path)
+    if (mode === 'publish' && settings.harbor?.enabled)
+      toast(`已导出「${name}」，请在 Home & Harbor 上方启用`)
+    else toast((mode === 'publish' ? '已导出本地 Mod · ' : '已保存项目 · ') + response.path)
   }
   close()
 }
@@ -564,18 +567,26 @@ export async function save(mode = 'save', as = false, afterSave) {
           ? '导出 .sub 文件'
           : '保存项目'
   const folder = mode === 'publish' ? 'LocalMods' : mode === 'save' ? 'Projects' : ''
-  const name = s.mainName
+  const configurable =
+    ['Player', 'Shuttle'].includes(s.mainKind) || (s.mainKind === 'OutpostModule' && mode !== 'export')
+  const info = configurable ? await call('save_options', guard(s)) : null
+  const copy = info?.harbor?.enabled && info.nameInUse && !s.canUpdate && !s.project
+  const name = copy ? s.mainName.slice(0, 28) + ' 改' : s.mainName
   const update = mode === 'publish' && s.canUpdate
-  dialog(
+  const publish = info?.harbor && mode === 'save' && !afterSave
+  const modal = dialog(
     title,
     `<label class="field">${mode === 'publish' ? '内容包与蓝图名称' : '蓝图名称'}<input autofocus id="save-name" maxlength="30" value="${esc(name)}"></label>
-    ${folder ? '<p class="save-target">' + icon('folder-open', 16) + folder + '</p>' : ''}
+    ${saveFields(info)}
+    ${folder && !info ? '<p class="save-target">' + icon('folder-open', 16) + folder + '</p>' : ''}
     ${update ? '<label class="row"><input type="checkbox" id="update-source">覆盖本地 Mod 原文件</label>' : ''}
     ${s.scope >= 0 ? '<p>包含主艇和关联潜艇</p>' : ''}
     ${s.issues.length ? '<p class="notice">检查提示 · ' + s.issues.length + ' 项</p>' : ''}`,
-    cancel + (mode === 'save' ? ok('保存', 'save') : ok('导出', 'download')),
-    'save-dialog'
+    (publish ? `<button class="outline" id="save-publish">${icon('package')}导出本地 Mod</button>` : '') +
+      cancel + (mode === 'save' ? ok('保存', 'save') : ok('导出', 'download')),
+    info ? 'save-options' : ''
   )
+  const read = info ? initSaveFields(modal, info, app.catalog) : () => ({})
   const input = $('#save-name')
   input.select()
   if (update)
@@ -583,13 +594,16 @@ export async function save(mode = 'save', as = false, afterSave) {
       input.disabled = ev.target.checked
       if (input.disabled) input.value = name
     }
-  on('#confirm', async () => {
+  async function submit(destination) {
     if (!input.value.trim()) throw Error('请填写蓝图名称')
-    if (s.document !== app.scene.document || s.session !== app.scene.session)
-      throw Error('蓝图已切换，请重新选择要保存的项目')
-    await persist(mode, input.value.trim(), !!$('#update-source')?.checked)
+    if (s.document !== app.scene.document || s.session !== app.scene.session || s.revision !== app.scene.revision)
+      throw Error('蓝图已变化，请重新打开保存窗口。')
+    const settings = read()
+    await persist(destination, input.value.trim(), !!$('#update-source')?.checked, settings)
     await afterSave?.()
-  })
+  }
+  on('#confirm', () => submit(mode))
+  if (publish) on('#save-publish', () => submit('publish'))
 }
 export function screenshot() {
   const ids = app.getIds()

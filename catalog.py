@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 import re
 import xml.etree.ElementTree as ET
 from collections import defaultdict
@@ -11,6 +12,7 @@ from pathlib import Path
 
 from PIL import Image, ImageColor
 
+import harbor
 from game_ui import GameUI
 from mod_loader import ModList, _fields
 from prefab_names import NAMES as CHINESE_NAMES
@@ -198,20 +200,53 @@ def _matches(condition, dependencies):
 
 
 def _active_files(package):
-    for el in package.data:
-        if el.tag.lower() == "filegroup":
-            conditions = [e for e in el if e.tag.lower() == "conditional"]
-            if all(_matches(c, package.dependencies) for c in conditions):
-                for child in el:
-                    if child.get("file"):
-                        yield child, True
-        elif el.get("file"):
-            yield el, False
+    for entry in package.data:
+        group = entry.tag.lower() == "filegroup"
+        if group:
+            conditions = (e for e in entry if e.tag.lower() == "conditional")
+            if not all(_matches(c, package.dependencies) for c in conditions):
+                continue
+        for node in entry if group else (entry,):
+            if filename := _fields(node).get("file"):
+                yield node.tag, filename, group
+
+
+def _machine_prices(path):
+    columns = (
+        ("标识符", "identifier", "targetitemprefabidentifier"),
+        ("数量", "amount"),
+        ("配方原价", "requiredmoney"),
+        ("实付总价", "finalprice", "finalcost"),
+    )
+    prices = {}
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        rows = csv.reader(stream, delimiter="\t" if path.suffix.lower() == ".tsv" else ",")
+        header = {col.strip().lower().replace("_", ""): i for i, col in enumerate(next(rows, []))}
+        indices = []
+        for names in columns:
+            index = next((header[k] for k in names if k in header), None)
+            if index is None:
+                return {}
+            indices.append(index)
+        for row in rows:
+            if not any(cell.strip() for cell in row):
+                continue
+            try:
+                item, amount, original, total = (row[i] for i in indices)
+                key = item.strip().lower(), int(amount), int(original)
+                cost = int(total)
+                if not key[0] or key[1] < 1 or key[2] < 1 or cost < 0 or key in prices:
+                    raise ValueError
+            except (ValueError, IndexError):
+                raise ValueError(f"第 {rows.line_num} 行价格无效或重复") from None
+            prices[key] = cost
+    return prices
 
 
 def _prefab_nodes(root, override=False, wrecked=False):
     tag = root.tag.lower()
-    if tag in ("items", "prefabs", "structures", "override", "itemextensions"):
+    if tag in ("items", "prefabs", "structures", "override", "itemextensions",
+               "factions", "technologies", "purchasableoutpostmodules"):
         for child in root:
             yield from _prefab_nodes(
                 child, override or tag == "override", root.get("prefabtype", "").lower() == "wrecked"
@@ -261,6 +296,8 @@ class Catalog:
         self.packages: list[dict] = []
         self.manifests: list[Path] = []
         self.files: list[tuple[str, Path, str]] = []
+        self.machine_prices = {}
+        self.harbor = harbor.Catalog()
         self.texts: dict[str, str] = {}
         self._directories = {}
         self._aliases = {}
@@ -269,7 +306,9 @@ class Catalog:
         self._english = {}
         self._zh = {}
         self._overrides = set()
-        self._specs = {"Item": {}, "Structure": {}, "ItemExtensions": {}}
+        self._specs = {kind: {} for kind in (
+            "Item", "Structure", "ItemExtensions", "Faction", "Technology", "PurchasableOutpostModule"
+        )}
         self._clear = defaultdict(int)
         self._parents = set()
         if mods is None:
@@ -293,6 +332,13 @@ class Catalog:
             slot = ET.Element("InventorySlot", texture=atlas, sourcerect="10,6,119,120")
             self.gui.read_style(self, _Spec(packages[0], packages[0].manifest, slot, False, False, False))
         self.texts = self._english | self._zh
+        self.factions = {
+            key: _fields(spec.element).get("name") or self.texts.get("faction." + key, key)
+            for key, spec in self._selected("Faction")
+        }
+        self.harbor.technologies = {key for key, _ in self._selected("Technology")}
+        for _, spec in self._selected("PurchasableOutpostModule"):
+            self.harbor.register(spec, self)
         for kind, collection in self._specs.items():
             if kind == "ItemExtensions":
                 continue
@@ -305,6 +351,11 @@ class Catalog:
         for package in self.packages:
             package["count"] = counts[package["index"]]
         self._specs.clear()
+
+    def _selected(self, kind):
+        for key, spec in self._specs.pop(kind).items():
+            if spec.owner.index >= self._clear[kind]:
+                yield key, spec
 
     def key(self, kind: str, identifier: str) -> str:
         identifier = identifier.lower().strip()
@@ -369,16 +420,30 @@ class Catalog:
         return self.game / _MOD_DIR.sub(substitute, value)
 
     def _read_package(self, pkg):
-        for el, group in _active_files(pkg):
-            path = self._path(el.get("file"), pkg)
-            self.files.append((el.tag, path, pkg.name))
+        if _fields(pkg.data).get("steamappid") == harbor.DLC:
+            self.harbor.enabled = True
+        for tag, filename, group in _active_files(pkg):
+            path = self._path(filename, pkg)
+            self.files.append((tag, path, pkg.name))
+            if tag.lower() == "other" and path.suffix.lower() in (".tsv", ".csv"):
+                if not path.resolve().is_relative_to(pkg.manifest.parent.resolve()):
+                    continue
+                try:
+                    for key, cost in _machine_prices(path).items():
+                        self.machine_prices.setdefault(key, (cost, pkg.name))
+                except (OSError, ValueError, csv.Error) as exc:
+                    self.warnings.append(f"{pkg.name} 无法读取 {path.name}，{exc}")
+                continue
             kind = {
                 "item": "Item",
                 "structure": "Structure",
                 "itemextensions": "ItemExtensions",
                 "text": "Text",
                 "uistyle": "UIStyle",
-            }.get(el.tag.lower())
+                "factions": "Faction",
+                "purchasableoutpostmodules": "PurchasableOutpostModule",
+                "technology": "Technology",
+            }.get(tag.lower())
             if not kind:
                 continue
             try:

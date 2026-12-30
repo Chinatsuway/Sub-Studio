@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 from collections import Counter, defaultdict, deque
 
 from edits import _PREFAB_FIELDS, prefab_resets
@@ -337,7 +335,7 @@ class Survey:
                     )
                     queue.appendleft(((dev, "power_in"), path, wires, [*gates, gate]))
                     continue
-                elif "relaycomponent" in tags and pin == "power_out":
+                if "relaycomponent" in tags and pin == "power_out":
                     if (dev, "power_in") not in self.pins:
                         continue
                     rel = next(

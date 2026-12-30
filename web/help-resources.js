@@ -48,7 +48,7 @@ export default {
 
   LeafProbability: '新枝长出叶片的概率，取值 0 至 1。',
   VineTileSize: '藤蔓生长格的边长（像素），决定枝节间距。',
-  VineScale: '藤蔓贴图的缩放倍率，不改变枝节间距。',
+  VineScale: '藤蔓贴图的缩放倍率。',
   VineTint: '活藤蔓的红、绿、蓝和不透明度，白色保留贴图原色。',
   FlowerTint: '花朵贴图的红、绿、蓝和不透明度。',
   LeafTint: '活叶片的红、绿、蓝和不透明度。',
@@ -105,7 +105,7 @@ export default {
   MaximumAmount: '累计生成数达到上限后停止后续批次，已移走的也计入。填 0 不限。',
   MaximumAmountInArea:
     '区域内同类存活生物或同艇同类物品达到上限时暂停生成，填 0 不限。',
-  MaximumAmountRangePadding: '计数范围向生成区外扩展的距离（像素），不改变生成位置。',
+  MaximumAmountRangePadding: '计数范围向生成区外扩展的距离（像素）。',
   PreloadCharacter: '预先创建一只停用的生物，首次生成时移至目标位置并启用。',
   AffectedByPvPSpawnMonstersSetting: '玩家对战房间关闭怪物生成时，此生成器也停止生成生物。',
 

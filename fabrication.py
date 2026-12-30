@@ -68,6 +68,13 @@ def _fabricate(cat, tags, key, node, ordinal):
     if label:
         row["name"] = label.replace("[itemname]", row["name"])
     row.update(key=key if ordinal == 1 else f"{key}:{ordinal}", amount=int(_number(raw.get("amount"), 1)))
+    money = int(_number(raw.get("requiredmoney")))
+    if money > 0:
+        override = cat.machine_prices.get((row["identifier"], row["amount"], money))
+        if override:
+            row["baseMoney"] = money
+            money, row["pricePackage"] = override
+        row["requiredMoney"] = money
     if _yes(raw.get("hidefornontraitors", "")):
         row["hideForNonTraitors"] = True
     return {
@@ -78,7 +85,6 @@ def _fabricate(cat, tags, key, node, ordinal):
         "seconds": _number(raw.get("requiredtime"), 1),
         "skills": skills,
         "requiresRecipe": _yes(raw.get("requiresrecipe", "")),
-        "requiredMoney": int(_number(raw.get("requiredmoney"))),
         "condition": _percentage(raw.get("outcondition")),
     }
 
@@ -442,7 +448,7 @@ def preview(scene, args):
         detail.update(
             skills=skills,
             requiresRecipe=recipe["requiresRecipe"],
-            requiredMoney=recipe["requiredMoney"],
+            requiredMoney=selected.get("requiredMoney", 0),
             condition=recipe["condition"],
             ingredients=_allocate(recipe, stock, scene.catalog),
         )

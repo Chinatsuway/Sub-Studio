@@ -17,6 +17,7 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 
 import edits
+import harbor
 from blueprint import (
     Library,
     atomic_save,
@@ -37,6 +38,7 @@ from installation import BASE, PORTABLE
 from mod_loader import ModList, package_key
 from preferences import DEFAULTS, Preferences
 from scene import Scene, match, page, physical_dimensions, summary, union
+from ship_settings import apply_ship_settings, ship_settings
 from survey import Survey
 from textures import Textures
 
@@ -55,6 +57,7 @@ class Entry:
     label: str
     rename: bool
     name_only: bool
+    purchase: dict | None
 
 
 @dataclass
@@ -147,6 +150,7 @@ class Studio:
                 for group in [root, *root.findall("LinkedSubmarine")]
             ]
         stamp = file_stamp(path) if path else None
+        purchase = harbor.load(catalog, root, path, origin)
         if self.textures.skins or textures.skins:
             self.catalog_revision += 1
         self.catalog, self.textures = catalog, textures
@@ -156,6 +160,8 @@ class Studio:
         self.imported = imported
         self.marks_key, self.marks = marks_key, marks
         self.source_stamp = stamp
+        self.source_purchase = self.purchase = purchase
+        self.harbor_stamp = harbor.stamps(path) if origin == "local" else None
         self.project = path if origin == "project" else None
         self.project_stamp = self.source_stamp if self.project else None
         self.base_preview = root.attrib.pop("previewimage", None) if root is not None else None
@@ -282,6 +288,7 @@ class Studio:
             label,
             rename,
             name_only,
+            self.purchase,
         )
 
     def _restore(self, undo):
@@ -296,6 +303,7 @@ class Studio:
         scene = self._scene(root, entry.scope)
         dst.append(self._capture(entry.label, entry.rename, entry.name_only))
         src.pop()
+        self.purchase = entry.purchase
         self._set_scene(root, scene, entry.scope)
         self.identity = entry.identity
         self.revision += 1
@@ -382,24 +390,104 @@ class Studio:
             )
         return result, next_scene, textures
 
-    def _export(self, args):
+    def _configured(self, args):
         root = copy.deepcopy(self.root)
+        module = kind_of(root) == "OutpostModule"
+        purchase = self.purchase if module else None
+        if "ship" in args:
+            apply_ship_settings(root, self.catalog, args["ship"])
+        if "description" in args:
+            if not isinstance(args["description"], str):
+                raise ValueError("描述须为文本。")
+            edits._attrs(root, {"description": args["description"]}, meta=True)
+        if "harbor" in args:
+            if not module:
+                raise ValueError("只有站点模块可以设置港口建造条件。")
+            purchase = harbor.settings(purchase, args["harbor"])
+        directions = None
+        if purchase and purchase["enabled"]:
+            directions = harbor.connectors(root)
+            harbor.configure(root, purchase, self.purchase, directions)
+        changed = root.attrib != self.root.attrib or purchase != self.purchase
+        return root, purchase, changed, directions
+
+    def _remember_settings(self, purchase):
+        label = "港口建设设置" if purchase else "潜艇保存设置"
+        self.undo_list.append(self._capture(label, False, False))
+        self.redo_list.clear()
+        self.identity = secrets.token_hex(6)
+        self.purchase = purchase
+        self.activity.appendleft(dict(label=label, revision=self.revision + 1))
+
+    def _save_options(self, args):
+        self._require_document()
+        writing = any(k in args for k in ("ship", "harbor", "description"))
+        if writing or "session" in args or "revision" in args:
+            self._guard(args)
+        if type(args.get("dryRun", True)) is not bool:
+            raise ValueError("dryRun 仅接受 true 或 false。")
+        if writing:
+            root, purchase, changed, directions = self._configured(args)
+        else:
+            root, purchase, changed, directions = self.root, self.purchase, False, None
+        result = {}
+        if kind_of(root) == "OutpostModule":
+            data = purchase or harbor.DEFAULT
+            if directions is None:
+                directions = harbor.connectors(root)
+            result.update(
+                harbor=copy.deepcopy(data), directions=directions,
+                issues=harbor.issues(root, data, self.catalog, directions),
+                nameInUse=self._module_in_use(root.get("name"), False),
+                **self.catalog.harbor.choices(self.catalog),
+            )
+        else:
+            result["ship"] = ship_settings(root, self.catalog)
+        commit = changed and args.get("dryRun") is False
+        if commit:
+            scene = self._scene(root, self.scope)
+            self._remember_settings(purchase)
+            self._set_scene(root, scene, self.scope)
+            self.revision += 1
+        return dict(result, session=self.session, revision=self.revision, name=root.get("name"),
+                    description=root.get("description", ""), kind=kind_of(root), changed=changed, committed=commit)
+
+    def _module_in_use(self, name, update):
+        self.index.result()
+        return any(
+            row["kind"] == "OutpostModule" and row["name"].casefold() == name.casefold()
+            and row["source"] in ("vanilla", "local", "mod")
+            and not (update and self.library.paths[key] == self.source)
+            for key, row in self.library.entries.items()
+        )
+
+    def _export(self, args):
+        root, purchase, changed, directions = self._configured(args)
         preview = args.get("preview")
         if not preview and self.identity == self.saved:
             preview = self.base_preview
         if preview and kind_of(root) not in ("Player", "Shuttle"):
             preview = None
         prepare_export(root, args.get("name") or root.get("name"), self.version, preview)
+        packaging = args["action"] == "publish" or (args["action"] == "export" and args.get("pack") is True)
+        if packaging and directions is not None:
+            errors = harbor.issues(root, purchase, self.catalog, directions)
+            if errors:
+                raise ValueError(" ".join(errors))
+            same_local = self.origin == "local" and root.get("name") == self.root.get("name")
+            update = args.get("update") is True if args["action"] == "publish" else same_local
+            if self._module_in_use(root.get("name"), update):
+                raise ValueError("已有同名站点模块，请给新模块换个名称。")
         required = [p.strip() for p in root.get("requiredcontentpackages", "").split(",") if p.strip()]
         for skin in self.textures.used(root):
             if skin.source_package and skin.source_package not in required:
                 required.append(skin.source_package)
                 root.set("requiredcontentpackages", ", ".join(required))
         self._sync_dimensions(root)
-        return root
+        return root, purchase, changed
 
     def _save(self, args):
-        root = self._export(args)
+        root, purchase, changed = self._export(args)
         name = root.get("name")
         publish = args["action"] == "publish"
         update = publish and args.get("update") is True
@@ -408,12 +496,18 @@ class Studio:
         scene = self._scene(root, self.scope) if not publish or update else None
         self.index.result()
         if publish:
+            registered = kind_of(root) == "OutpostModule" and harbor.FILE in (self.harbor_stamp or {})
+            registration = purchase if purchase and purchase["enabled"] else None
+            if update and registered and not registration:
+                raise ValueError("请保留港口建设选项，或换名导出独立模块。")
             target = self.library.publish(
-                root, self.version, self.source, self.source_stamp, update, self.textures.used(root)
+                root, self.version, self.source, self.source_stamp, update, self.textures.used(root),
+                purchase=registration, harbor_stamp=self.harbor_stamp,
             )
             if update:
                 self.source_stamp = file_stamp(target)
                 self.saved_location = (target, "local")
+                self.harbor_stamp = harbor.stamps(target)
         else:
             folder = self.library.projects
             folder.mkdir(exist_ok=True)
@@ -431,7 +525,7 @@ class Studio:
                     if previous != self.marks:
                         self._write_marks(key, self.marks)
                         rollback.callback(self._write_marks, key, previous)
-                self.textures.save(target, root, same_file, data)
+                self.textures.save(target, root, same_file, data, harbor=purchase)
                 rollback.pop_all()
             self.marks_key = key
             self.project, self.project_stamp = target, file_stamp(target)
@@ -446,6 +540,8 @@ class Studio:
                             entry.rename = False
                 self.identity = secrets.token_hex(6)
         if scene is not None:
+            if changed:
+                self._remember_settings(purchase)
             self.base_preview = root.attrib.pop("previewimage", None)
             self.root, self.scene = root, scene
             self.saved = self.identity
@@ -567,8 +663,16 @@ class Studio:
         fresh = Catalog(self.game, mods=mods, regular_paths=paths)
         textures = self.textures.reloaded(fresh)
         scene = self._scene(self.root, self.scope, fresh) if self.root is not None else None
+        purchase = self.source_purchase
+        if self.origin in ("vanilla", "mod") and not self.project and kind_of(self.root) == "OutpostModule":
+            purchase = harbor.load(fresh, self.root, self.source, self.origin)
         if write:
             mods.write(keys)
+        if purchase is not self.source_purchase:
+            for state in (self, *self.undo_list, *self.redo_list):
+                if state.purchase is self.source_purchase:
+                    state.purchase = purchase
+            self.source_purchase = purchase
         self.catalog, self.scene, self.textures = fresh, scene, textures
         self.follow_game = follow
         self.index = self.pool.submit(self.library.refresh, fresh)
@@ -588,6 +692,8 @@ class Studio:
         context = dict(session=self.session, revision=self.revision)
         if action == "status":
             return self.status()
+        if action == "save_options":
+            return self._save_options(args)
         if action == "settings":
             if "changes" in args:
                 self._guard(args)
@@ -856,10 +962,10 @@ class Studio:
         if action in ("undo", "redo"):
             return self._restore(action == "undo")
         if action == "export":
-            root = self._export(args)
+            root, purchase, _ = self._export(args)
             skins = self.textures.used(root)
             if args.get("pack") is True:
-                return package_zip(root, self.version, skins)
+                return package_zip(root, self.version, skins, purchase if purchase and purchase["enabled"] else None)
             if skins:
                 raise ValueError("蓝图包含自定义贴图，请导出完整的 Mod 压缩包或保存为项目。")
             return encode(root)

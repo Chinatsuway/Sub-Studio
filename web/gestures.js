@@ -4,7 +4,7 @@ import { dropFile } from './import-files.js'
 import { $, toast } from './ui.js'
 import { between, bounds, center, inside, intersects } from './view.js'
 import { clamp } from './math.js'
-import { scaleOf, storedRect } from './art.js'
+import { line, scaleOf, storedRect } from './art.js'
 import { installNavigation } from './navigation.js'
 import { closeDevice, deviceTarget, openDevice, canOpenDevice, openDevicePair } from './devices.js'
 import { objectMenu, panelMenus, wirePoint } from './context.js'
@@ -55,14 +55,6 @@ function frame(g, r, fill = false) {
   g.strokeStyle = color
   g.lineWidth = 1.5
   g.strokeRect(...r)
-}
-function segment(g, a, b) {
-  g.strokeStyle = color
-  g.lineWidth = 2
-  g.beginPath()
-  g.moveTo(...a)
-  g.lineTo(...b)
-  g.stroke()
 }
 function badge(g, x, y, str) {
   g.font = 'bold 12px Consolas, "Microsoft YaHei UI", monospace'
@@ -273,12 +265,12 @@ export function gestures(app) {
     if (guides?.length) drawSnapGuides(g, view, guides)
     if (drag?.type === 'node') {
       const nodes = view.byId[drag.id].nodes.map((p, i) => (i === drag.index ? drag.world : p))
-      for (let i = 1; i < nodes.length; i++) segment(g, view.screen(...nodes[i - 1]), view.screen(...nodes[i]))
+      for (let i = 1; i < nodes.length; i++) line(g, view.screen(...nodes[i - 1]), view.screen(...nodes[i]), color, 2)
     }
     if (measure && app.toolName === 'ruler') {
       const [p, q] = measure,
         [a, b] = [view.screen(...p), view.screen(...q)]
-      segment(g, a, b)
+      line(g, a, b, color, 2)
       const dx = q[0] - p[0],
         dy = q[1] - p[1]
       badge(
@@ -291,7 +283,7 @@ export function gestures(app) {
     drawRouting(g, app, pointer)
     if (app.toolName === 'link' && pointer && view.selection.size === 1) {
       g.setLineDash([6, 5])
-      segment(g, view.screen(...center(view.byId[app.getIds()[0]].rect)), pointer)
+      line(g, view.screen(...center(view.byId[app.getIds()[0]].rect)), pointer, color, 2)
       g.setLineDash([])
     }
   }

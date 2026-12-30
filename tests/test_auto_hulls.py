@@ -227,7 +227,7 @@ class HullGenerationTests(unittest.TestCase):
                 old = Scene(root, catalog, embedded=False)
                 room = max(old.rooms, key=lambda e: e["rect"][2] * e["rect"][3])
                 root.remove(old.elements[room["id"]])
-                single, report = generate(Scene(root, catalog, embedded=False))
+                _, report = generate(Scene(root, catalog, embedded=False))
                 self.assertEqual(report["generation"]["hulls"], 1)
                 self.assertTrue(contains(report["generation"]["rooms"][0]["rect"], center(room["rect"])))
                 self.assertFalse(report["changed"] or report["deleted"])

@@ -9,10 +9,12 @@ export async function call(action, args = {}) {
 export async function readResponse(response, binary = false) {
   if (!response.ok) {
     const body = await response.text()
-    let message = body
+    let message
     try {
-      message = JSON.parse(body).error
-    } catch {}
+      message = JSON.parse(body)?.error ?? body
+    } catch {
+      message = body
+    }
     const err = Error(message)
     err.status = response.status
     throw err

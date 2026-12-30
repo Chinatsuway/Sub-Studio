@@ -122,6 +122,50 @@ class FabricationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "加工台"):
             preview(self.scene, {"id": 2})
 
+    def test_machine_price_matches_item_amount_and_original_cost(self):
+        (self.game / "Vanilla_items.xml").write_text("""
+          <Items>
+            <Item identifier="bench"><Fabricator/><ItemContainer/><ItemContainer/></Item>
+            <Item identifier="token">
+              <Fabricate suitablefabricators="bench" amount="1" requiredmoney="80"/>
+              <Fabricate suitablefabricators="bench" amount="2" requiredmoney="80"/>
+              <Fabricate suitablefabricators="bench" amount="2" requiredmoney="90"/>
+              <Fabricate suitablefabricators="bench" amount="3" requiredmoney="80"/>
+            </Item>
+          </Items>""", encoding="utf-8")
+        (self.game / "mod.xml").write_text(
+            '<contentpackage name="Kiosk"><Other file="%ModDir%/offers.tsv"/>'
+            '<Other file="%ModDir%/Machines.tsv"/></contentpackage>', encoding="utf-8"
+        )
+        (self.game / "Machines.tsv").write_text("标识符\t数量\t售价\t库存\ntoken\t2\t90\t21\n", encoding="utf-8")
+        table = self.game / "offers.tsv"
+        header = "标识符\t数量\t配方原价\t实付总价\n"
+        table.write_text(header + "TOKEN\t1\t80\t12\ntoken\t2\t80\t20\ntoken\t3\t80\t0\n", encoding="utf-8-sig")
+
+        def costs(paths):
+            cat = Catalog(self.game, regular_paths=paths)
+            scene = Scene(self.root, cat)
+            rows = preview(scene, {"id": 1, "q": "token"})["items"]
+            for row in rows:
+                detail = preview(scene, {"id": 1, "key": row["key"]})["selected"]
+                self.assertEqual(row["requiredMoney"], detail["requiredMoney"])
+            return [row["requiredMoney"] for row in rows]
+
+        self.assertEqual(costs(None), [12, 20, 90, 0])
+        self.assertEqual(costs([]), [80, 80, 90, 80])
+        table.write_text(header + "token\t2\t90\t43\n", encoding="utf-8")
+        self.assertEqual(costs(None), [80, 80, 43, 80])
+        (self.game / "extra.xml").write_text(
+            '<contentpackage name="Extra"><Dependency identifier="base" names="Kiosk"/>'
+            '<FileGroup><Conditional dependencies="base"/><Other File="prices.csv"/></FileGroup>'
+            '</contentpackage>', encoding="utf-8"
+        )
+        (self.game / "prices.csv").write_text("final_price,amount,required_money,identifier\n33,2,90,token\n")
+        paths = [self.game / "extra.xml", self.game / "mod.xml"]
+        self.assertEqual(costs(paths[:1]), [80, 80, 90, 80])
+        self.assertEqual(costs(paths), [80, 80, 33, 80])
+        self.assertEqual(costs(paths[::-1]), [80, 80, 43, 80])
+
     def test_deconstruction_conditions_and_random_outputs(self):
         result = preview(self.scene, {"id": 3, "key": "scrap"})
         self.assertEqual({a["identifier"] for a in result["items"]}, {"iron", "scrap"})

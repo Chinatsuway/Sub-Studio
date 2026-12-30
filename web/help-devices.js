@@ -186,7 +186,7 @@ export default {
   DrawBehindSubs: '在潜艇后方绘制灯光，不投射阴影。',
   'LightComponent.CastShadows': '让墙体等遮挡物投下阴影。在艇后绘制的灯光始终不投影。',
   PlantLight: '植物获得的光照强度，随距离衰减。设为 0 或光源被遮挡时不提供光照。',
-  LightSpriteScale: '发光贴图的缩放倍率，不改变照明范围。',
+  LightSpriteScale: '发光贴图的缩放倍率。',
   'LightComponent.Range': '照明半径（0 至 4096 像素）。',
 
   MaxPowerOutput: '反应堆满负荷时的基础发电功率（千瓦）。',
@@ -214,7 +214,7 @@ export default {
   RaycastRange: '主电弧沿瞄准方向延伸的距离，设为 0 时分支从装置处扩散。',
   ElectricityColor1: '电弧在两种颜色之间随机取色，两色相同则颜色固定。',
   ElectricityColor2: '电弧随机取色范围的另一端。',
-  ElectricityScale: '电弧贴图的横纵缩放倍率，不改变电击距离。',
+  ElectricityScale: '电弧贴图的横纵缩放倍率。',
   ElectricityScaleRandomMultiplier: '电弧粗细的最小和最大随机倍率，1,1 表示不变。',
   MainArcVariance: '主电弧偏离直线的程度。',
   ChildArcVariance: '分支电弧在空气或水中传播时的随机偏转程度。',

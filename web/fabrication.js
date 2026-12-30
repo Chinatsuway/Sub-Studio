@@ -85,7 +85,7 @@ function detail(data, crafting) {
   if (item.seconds != null) cost.push(`基准 ${item.seconds} 秒`)
   if (crafting) {
     for (const skill of item.skills) cost.push(skill.name + ' ' + skill.level)
-    if (item.requiredMoney) cost.push(item.requiredMoney + ' 马克')
+    if (item.requiredMoney || item.baseMoney) cost.push(item.requiredMoney + ' 马克')
     if (item.requiresRecipe) cost.push('需解锁配方')
     if (item.hideForNonTraitors) cost.push('叛徒专用')
   }
