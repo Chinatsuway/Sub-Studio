@@ -1,0 +1,271 @@
+dialog.import-dialog {
+  width: min(500px, 94vw);
+}
+dialog.campaign-dialog {
+  width: min(584px, 94vw);
+}
+.import-choices,
+.campaign-output {
+  display: grid;
+  gap: 10px;
+}
+.import-choices button,
+.campaign-option {
+  display: flex;
+  position: relative;
+  isolation: isolate;
+  align-items: center;
+  text-align: left;
+  height: auto;
+  gap: 14px;
+  padding: 16px 17px;
+  border: 1px solid var(--divider);
+  color: var(--ink);
+  background: var(--field);
+  cursor: pointer;
+}
+.import-choices button {
+  min-height: 96px;
+  white-space: normal;
+  overflow: hidden;
+}
+.import-choices button::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 66px;
+  background: linear-gradient(110deg, var(--raised), transparent);
+  z-index: -1;
+}
+.import-choices button::after,
+.campaign-option::before {
+  content: '';
+  position: absolute;
+  inset: -1px auto -1px -1px;
+  background: var(--accent);
+  width: 3px;
+  transform: scaleY(0);
+  transform-origin: center;
+  transition: transform 0.21s var(--ease-out);
+}
+.import-choices button:hover:not(:disabled),
+.campaign-option:hover {
+  background: var(--paper);
+  border-color: var(--stroke);
+}
+.import-choices button:is(:hover, :focus-visible)::after,
+.campaign-option:has(input:checked)::before {
+  transform: scaleY(1);
+}
+.import-choices button .icon:first-child {
+  margin-right: 9px;
+}
+.import-choices button:is(:hover, :focus-visible) .icon {
+  color: var(--accent);
+}
+.import-choices button:is(:hover, :focus-visible) .icon:last-child {
+  transform: translateX(3px);
+}
+.import-choices span,
+.campaign-option span,
+.campaign-result span {
+  display: grid;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.import-choices b,
+.campaign-option b,
+.campaign-result b {
+  font-size: 15px;
+  font-weight: 700;
+}
+.import-choices small,
+.campaign-option small,
+.import-note {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.5;
+}
+.import-note {
+  font-size: 12px;
+}
+.campaign-info {
+  display: grid;
+  gap: 8px;
+}
+.campaign-info div,
+#campaign-reading span {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+.campaign-info span {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 650;
+  padding: 3px 7px;
+  flex: none;
+}
+.campaign-info code {
+  color: var(--muted);
+  min-width: 0;
+}
+.campaign-info strong {
+  font: 750 clamp(18px, 2.4vw, 23px)/1.25 var(--sans);
+  letter-spacing: -0.025em;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+#campaign-preview {
+  height: clamp(120px, 21dvh, 196px);
+  font-size: 12px;
+}
+#campaign-preview img {
+  padding: 5px;
+}
+.campaign-output {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.campaign-output legend {
+  padding: 0;
+  margin-bottom: 9px;
+  font-weight: 650;
+  font-size: 13px;
+}
+.campaign-option {
+  gap: 13px;
+  padding: 12px 15px;
+  transition:
+    background-color 0.17s var(--ease-out),
+    border-color 0.17s var(--ease-out);
+}
+.campaign-option:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.campaign-option:has(input:checked) .icon {
+  color: var(--accent);
+}
+.campaign-option input {
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  flex: none;
+  cursor: pointer;
+}
+.campaign-option small {
+  font: 12px/1.55 var(--mono);
+}
+.campaign-result {
+  display: flex;
+  align-items: flex-start;
+  padding: 4px 0;
+  gap: 14px;
+}
+.campaign-result .icon {
+  color: var(--accent);
+}
+.campaign-result code {
+  padding-top: 3px;
+  line-height: 1.7;
+  color: var(--muted);
+}
+.campaign-progress {
+  position: relative;
+  overflow: hidden;
+  height: 5px;
+  margin: 22px 0 13px;
+  background: repeating-linear-gradient(100deg, var(--stroke) 0 2px, transparent 2px 6px);
+}
+.campaign-progress::after {
+  content: '';
+  position: absolute;
+  inset: 0 74% 0 0;
+  background: var(--accent);
+  transform-origin: left;
+}
+#campaign-reading span {
+  font: 13px var(--mono);
+}
+#campaign-reading b {
+  font-size: 14px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .campaign-progress::after {
+    animation: load-sample 1.32s var(--ease-inout) infinite;
+  }
+  .import-choices button,
+  .campaign-option {
+    animation: sheet-content 0.31s var(--ease-out) backwards;
+  }
+  .import-choices button + button,
+  .campaign-option + .campaign-option {
+    animation-delay: 0.055s;
+  }
+}
+@keyframes load-sample {
+  from {
+    transform: translateX(-100%);
+  }
+  48% {
+    transform: translateX(124%) scaleX(1.5);
+  }
+  to {
+    transform: translateX(402%);
+  }
+}
+@media (max-height: 690px) {
+  .campaign-dialog .dialog-body {
+    padding: 14px var(--inset);
+    gap: 10px;
+  }
+  .campaign-output {
+    gap: 7px;
+  }
+  .campaign-option {
+    padding: 8px 12px;
+  }
+  #campaign-preview {
+    height: clamp(94px, 18dvh, 130px);
+  }
+}
+@media (max-width: 460px) {
+  .import-choices button {
+    gap: 10px;
+    padding: 13px;
+  }
+  .import-choices button::before {
+    width: 52px;
+  }
+  .import-choices button .icon:first-child {
+    margin-right: 3px;
+  }
+  .import-choices small,
+  .import-note {
+    font-size: 12px;
+  }
+  .campaign-option {
+    padding: 10px 12px;
+    gap: 9px;
+  }
+  .campaign-dialog .dialog-actions button {
+    padding-inline: 8px;
+    gap: 5px;
+  }
+}
+@media (max-width: 380px) {
+  .campaign-dialog .dialog-actions .icon {
+    display: none;
+  }
+  .import-dialog .dialog-actions .import-note {
+    flex: 1;
+  }
+}

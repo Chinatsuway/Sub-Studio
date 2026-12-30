@@ -1,0 +1,135 @@
+@import './fabrication.css';
+#device {
+  --screen-ink: #e4d9a7;
+  --screen-soft: #abbdad;
+  --screen-mint: #a9d4bb;
+  --screen-amber: #f3a232;
+  --screen-blue: #a8c9d8;
+  --screen-red: #f56969;
+}
+.device-unit .instrument {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  position: static;
+  padding: 8px clamp(14px, 3cqw, 24px) 7px;
+  font: 14px/1.35 var(--sans);
+  color: var(--screen-ink);
+  background: none;
+  overflow-x: hidden;
+}
+.instrument > * + * {
+  margin-top: 11px;
+}
+#device :is(button, input):focus-visible {
+  outline: 1px solid #ffdf6f;
+  outline-offset: 2px;
+}
+.instrument :is(output, strong, b, small) {
+  font-variant-numeric: tabular-nums;
+}
+#device .instrument :where(input):not([type='range'], [type='radio'], [type='checkbox']) {
+  background: #090c0a;
+  box-shadow: none;
+  color: #a9d4bb;
+  border: 0;
+  border-image: var(--bt-guitextbox) var(--bt-guitextbox-slice) fill/4px stretch;
+  min-width: 0;
+  padding-inline: 7px;
+  font: 14px var(--sans);
+}
+#device .instrument :where(button) {
+  background: none;
+  color: var(--screen-ink);
+  font: 14px/1.18 var(--sans);
+  letter-spacing: 0;
+  border: none;
+  box-shadow: none;
+  min-width: 0;
+}
+#device .instrument button:disabled {
+  cursor: default;
+}
+#device .fabrication :is(.fab-toolbar, .fab-sources) button {
+  background: none;
+  color: #d0d5b9;
+  border: 0;
+  border-image: var(--bt-guibuttonsmall) var(--bt-guibuttonsmall-slice) fill/4px stretch;
+  min-height: 30px;
+  padding: 4px 12px;
+  font: 14px var(--sans);
+}
+#device .fabrication :is(.fab-toolbar, .fab-sources) button:hover {
+  border-image-source: var(--bt-guibuttonsmall-hover);
+}
+#device .fabrication .fab-toolbar button[aria-pressed='true'] {
+  border-image-source: var(--bt-guibuttonsmall-selected);
+}
+.interface-keys {
+  display: flex;
+  align-items: stretch;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+#device .instrument .game-key {
+  flex: 1 1 95px;
+  min-height: 40px;
+  height: auto;
+  padding: 8px 12px;
+  border-image: var(--bt-devicebutton) var(--bt-devicebutton-slice) fill/8px 10px stretch;
+  color: #161612;
+  font: 14px var(--sans);
+  white-space: normal;
+}
+#device .instrument .game-key:disabled {
+  opacity: 0.45;
+}
+#device .instrument .game-key:enabled:hover {
+  border-image-source: var(--bt-devicebutton-hover);
+}
+#device .instrument .game-key:enabled:active {
+  border-image-source: var(--bt-devicebutton-pressed);
+}
+.inst-slide {
+  display: block;
+  min-width: 0;
+}
+#device .instrument input[type='range'] {
+  display: block;
+  appearance: none;
+  padding: 0 5px;
+  height: 33px;
+  min-height: 0;
+  width: 100%;
+  background: none;
+  border: 0;
+  margin: 3px 0;
+  box-shadow: none;
+  cursor: pointer;
+}
+#device .instrument input[type='range']::-webkit-slider-runnable-track {
+  height: 31px;
+  background: none;
+  border-image: var(--bt-deviceslider-guiframehorizontal) var(--bt-deviceslider-guiframehorizontal-slice) fill /
+    14px 13px 14px 13px stretch;
+}
+#device .instrument input[type='range']::-webkit-slider-thumb {
+  appearance: none;
+  width: 30px;
+  height: 28px;
+  margin-top: 1px;
+  border: 0;
+  background: var(--bt-deviceslider-guibuttonhorizontal) center / contain no-repeat;
+}
+#device .instrument input[type='range']:enabled:hover::-webkit-slider-thumb {
+  background-image: var(--bt-deviceslider-guibuttonhorizontal-hover);
+}
+#device .instrument input[type='range']:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+@container device (max-width:393px) {
+  .device-unit .instrument {
+    padding-inline: 13px;
+  }
+}

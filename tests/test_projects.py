@@ -1,0 +1,562 @@
+import base64
+import os
+import unittest
+from contextlib import chdir
+from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from xml.etree import ElementTree as ET
+from zipfile import ZipFile
+
+from PIL import Image
+
+from blueprint import decode, encode, new_design
+from studio import Conflict, Studio
+from textures import asset_folder
+
+
+class StartupTests(unittest.TestCase):
+    def test_cold_start_indexes_dugong_without_opening_it(self):
+        home = Path(self.enterContext(TemporaryDirectory()))
+        content = home / "Content"
+        (content / "ContentPackages").mkdir(parents=True)
+        (content / "ContentPackages/Vanilla.xml").write_text(
+            '<contentpackage name="Vanilla"><Item file="Content/Items.xml"/></contentpackage>',
+            encoding="utf-8",
+        )
+        (content / "Items.xml").write_text(
+            '<Items><Item identifier="light" category="Electrical"><Sprite sourcerect="0,0,16,16"/></Item></Items>',
+            encoding="utf-8",
+        )
+        (content / "Submarines").mkdir()
+        path = content / "Submarines/Dugong.sub"
+        path.write_bytes(encode(new_design("Dugong", "Player", "1.0", "Vanilla")))
+        editor = Studio(home, home / "Projects", home / "originals", "1.0")
+        self.addCleanup(editor.pool.shutdown)
+
+        def call(action, **args):
+            return editor.dispatch(
+                dict(action=action, session=editor.session, revision=editor.revision, **args)
+            )
+
+        for action in ("status", "scene", "survey", "overview"):
+            state = call(action)
+            self.assertFalse(state["hasDocument"])
+            for field in ("document", "mainName", "mainKind", "origin", "project", "focus"):
+                self.assertIsNone(state[field])
+            for field in ("dirty", "canUndo", "canRedo", "canUpdate"):
+                self.assertFalse(state[field])
+        scene = call("scene")
+        for field in ("entities", "issues", "unimportantIssues", "activity", "linked", "attached"):
+            self.assertEqual(scene[field], [])
+        for field in ("meta", "counts", "layers"):
+            self.assertEqual(scene[field], {})
+        self.assertGreater(min(scene["bounds"][2:]), 0)
+        self.assertEqual(call("survey", system="lighting")["items"], [])
+        self.assertFalse(call("diagnose")["issues"])
+        self.assertFalse(call("diagnose")["unimportantIssues"])
+        call("view", selected=[1], rect=[0, 0, 80, 48])
+        self.assertEqual(call("overview")["camera"], {})
+        self.assertFalse(call("reload")["hasDocument"])
+        self.assertEqual(call("packages")["packages"][0]["name"], "Vanilla")
+        self.assertEqual(call("prefabs", q="light")["total"], 1)
+        key = call("library")["items"][0]["key"]
+        self.assertEqual(call("peek", key=key)["meta"]["name"], "Dugong")
+        self.assertFalse(call("status")["hasDocument"])
+        self.assertFalse((home / "Projects").exists())
+        loaded = call("open", key=key)
+        self.assertTrue(loaded["hasDocument"])
+        self.assertEqual(loaded["mainName"], "Dugong")
+        self.assertEqual(call("survey")["document"], loaded["document"])
+
+
+class ProjectTests(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(self.enterContext(TemporaryDirectory())).resolve()
+        self.enterContext(chdir(self.home))
+        Path("Content").mkdir()
+        Path("Content/Vanilla.xml").write_text('<contentpackage name="Vanilla"/>', encoding="utf-8")
+        self.configure()
+        self.editor = Studio(Path("."), Path("Projects"), Path("originals"), "1.0")
+        self.addCleanup(self.editor.pool.shutdown)
+        self.call("new", name="主艇", kind="Player", discard=True)
+
+    def configure(self, extra=""):
+        Path("config_player.xml").write_text(
+            '<config><contentpackages><corepackage path="Content/Vanilla.xml"/>'
+            f"<regularpackages>{extra}</regularpackages></contentpackages></config>",
+            encoding="utf-8",
+        )
+
+    def call(self, action, **args):
+        return self.editor.dispatch(
+            dict(action=action, session=self.editor.session, revision=self.editor.revision, **args)
+        )
+
+    def key(self, name, source="project"):
+        entries = self.call("library", source=source)["items"]
+        return next(row["key"] for row in entries if row["name"] == name)
+
+    def add_decal(self, name="标牌"):
+        out = BytesIO()
+        Image.new("RGB", (12, 8), "orange").save(out, "PNG")
+        key = self.call("texture", name=name, data=base64.b64encode(out.getvalue()).decode())["key"]
+        self.call("edit", dryRun=False, operations=[dict(op="add", identifier=key, x=2, y=8)])
+        return key
+
+    def test_issue_marks_are_specific_to_a_device_scope_and_document(self):
+        root = new_design("双泵", "Player", "1.0", "Vanilla")
+        for sub in (root, ET.SubElement(root, "LinkedSubmarine", name="附艇")):
+            for n in (1, 2):
+                item = ET.SubElement(sub, "Item", ID=str(n), identifier="pump", rect=f"{n * 64},32,32,32")
+                ET.SubElement(item, "Pump", PowerConsumption="100")
+                ET.SubElement(ET.SubElement(item, "ConnectionPanel"), "input", name="power_in")
+        data = base64.b64encode(encode(root)).decode()
+        self.call("import", data=data, discard=True)
+        before = self.call("diagnose")["issues"]
+        pumps = [i for i in before if i["code"] == "power-disconnected"]
+        self.assertEqual([i["ids"] for i in pumps], [[1], [2]])
+        self.call("mark_issue", index=before.index(pumps[0]), unimportant=True)
+        self.assertEqual(self.call("overview")["issues"], len(before) - 1)
+        self.assertEqual(self.call("survey")["issues"]["power-disconnected"], 1)
+        for action in ("inspect", "survey"):
+            issues = self.call(action, ids=[1])["items"][0]["issues"]
+            self.assertEqual([i["code"] for i in issues], ["prefab"])
+        self.assertEqual(self.call("diagnose")["unimportantIssues"], [pumps[0]])
+        self.call("scope", scope=0)
+        child = self.call("scene")
+        self.assertFalse(child["unimportantIssues"])
+        self.call("mark_issue", index=child["issues"].index(pumps[1]), unimportant=True)
+        self.call("reload")
+        main = self.call("scene", main=True)
+        self.assertEqual(main["unimportantIssues"], [pumps[0]])
+        self.assertEqual(main["attached"][0]["unimportantIssues"], [pumps[1]])
+        self.call("scope", scope=-1)
+        self.call("save")
+        self.call("mark_issue", index=0, unimportant=False)
+        self.assertEqual(self.call("diagnose")["issues"], before)
+        self.call("import", data=data)
+        self.assertEqual(self.call("diagnose")["unimportantIssues"], [pumps[0]])
+        key = self.key("双泵")
+        self.assertFalse(self.call("peek", key=key)["unimportantIssues"])
+        self.call("open", key=key)
+        self.assertFalse(self.call("scene")["unimportantIssues"])
+        self.assertEqual(self.call("scene")["attached"][0]["unimportantIssues"], [pumps[1]])
+
+    def test_issue_marks_leave_history_and_sub_untouched(self):
+        gap = dict(op="add", kind="Gap", rect=[0, 0, 16, 64])
+        self.call("edit", operations=[gap], dryRun=False)
+        before = self.call("scene")
+        issue = next(i for i in before["issues"] if i["code"] == "gap-outside")
+        marked = self.call("mark_issue", index=before["issues"].index(issue), unimportant=True)
+        self.assertEqual(marked["revision"], before["revision"] + 1)
+        self.assertTrue(marked["dirty"] and marked["canUndo"])
+        self.assertEqual(self.call("scene")["activity"], before["activity"])
+        self.assertFalse(self.editor.checks_dir.exists())
+        self.call("undo")
+        self.assertFalse(self.call("diagnose")["unimportantIssues"])
+        preview = self.call("scene", operations=[gap])
+        self.assertEqual(preview["unimportantIssues"], [issue])
+        self.assertNotIn(issue, preview["result"]["newIssues"])
+        self.call("redo")
+        self.assertEqual(self.call("scene")["unimportantIssues"], [issue])
+        path = Path(self.call("save")["path"])
+        self.call("save", name="副本")
+        self.call("mark_issue", index=0, unimportant=False)
+        self.call("open", key=self.key("主艇"))
+        self.assertEqual(self.call("diagnose")["unimportantIssues"], [issue])
+        stamp = path.stat().st_mtime_ns
+        restored = self.call("mark_issue", index=0, unimportant=False)
+        self.assertFalse(restored["dirty"] or restored["canUndo"] or restored["canRedo"])
+        self.assertEqual(path.stat().st_mtime_ns, stamp)
+        self.assertEqual(self.call("scene")["issues"], before["issues"])
+        self.assertFalse(list(self.editor.checks_dir.glob("*.json")))
+        self.call("open", key=self.key("主艇"))
+        self.assertFalse(self.call("diagnose")["unimportantIssues"])
+
+    def test_failed_save_as_does_not_leave_issue_marks(self):
+        self.add_decal()
+        self.call("mark_issue", index=0, unimportant=True)
+        Path("Projects/副本.assets").mkdir(parents=True)
+        with self.assertRaisesRegex(ValueError, "素材目录"):
+            self.call("save", name="副本")
+        self.assertFalse(list(self.editor.checks_dir.glob("*.json")))
+        self.assertEqual(len(self.call("diagnose")["unimportantIssues"]), 1)
+
+    def test_issue_marks_require_current_version_and_valid_index(self):
+        state = self.call("status")
+        for index, value in ((-1, True), (False, True), (0, False), (0, "false")):
+            with self.subTest(index=index, value=value), self.assertRaises(ValueError):
+                self.call("mark_issue", index=index, unimportant=value)
+        self.assertEqual(self.call("status")["revision"], state["revision"])
+        self.call("mark_issue", index=0, unimportant=True)
+        with self.assertRaises(Conflict):
+            self.editor.dispatch(dict(state, action="mark_issue", index=0, unimportant=False))
+        self.call("new", name="主艇", kind="Player", discard=True)
+        self.assertFalse(self.call("scene")["unimportantIssues"])
+
+    def test_save_as_undo_and_reopen_relative_project(self):
+        key = self.add_decal()
+        original = Path(self.call("save")["path"])
+        copy = Path(self.call("save", name="副本")["path"])
+        self.assertTrue(self.call("undo")["dirty"])
+        self.assertEqual(self.call("status")["mainName"], "副本")
+        self.call("save")
+        self.assertIsNone(decode(copy.read_bytes()).find("Structure"))
+        self.assertFalse(asset_folder(copy).exists())
+        self.assertEqual(decode(original.read_bytes()).find("Structure").get("identifier"), key)
+        self.call("redo")
+        self.call("save")
+        self.call("open", key=self.key("副本"))
+        self.assertEqual(self.call("status")["customTextures"], 1)
+        self.assertEqual(self.call("save")["path"], str(copy))
+        self.assertTrue((asset_folder(original) / "Skins" / (key + ".png")).is_file())
+
+    def test_save_as_keeps_the_new_name_across_undo_and_redo(self):
+        self.call("save", name="已占用")
+        original = Path(self.call("save", name="主艇")["path"])
+        self.call("edit", operations=[dict(op="meta", attrs={"name": "草稿", "price": 2500})], dryRun=False)
+        self.call("edit", operations=[dict(op="meta", attrs={"name": "定稿"})], dryRun=False)
+        with self.assertRaises(Conflict):
+            self.call("save", name="已占用")
+        self.assertEqual(self.call("undo")["mainName"], "草稿")
+        copied = self.call("save", name="副本")
+        self.assertFalse(copied["canRedo"])
+        self.assertEqual(self.call("undo")["mainName"], "副本")
+        self.assertEqual(self.call("scene")["meta"]["price"], "1000")
+        self.assertFalse(self.call("redo")["dirty"])
+        self.assertEqual(self.call("scene")["meta"]["price"], "2500")
+        self.assertEqual(self.call("save")["path"], copied["path"])
+        self.assertEqual(decode(original.read_bytes()).get("price"), "1000")
+
+    def test_save_updates_metadata_and_keeps_the_saved_preview(self):
+        self.call("edit", operations=[dict(op="add", kind="Hull", rect=[0, 0, 120, 80])], dryRun=False)
+        png = BytesIO()
+        Image.new("RGB", (16, 9), "navy").save(png, "PNG")
+        preview = base64.b64encode(png.getvalue()).decode()
+        path = Path(self.call("save", preview=preview)["path"])
+        self.assertEqual(self.call("scene")["meta"]["dimensions"], "120,80")
+        self.assertEqual(decode(self.call("export")).get("previewimage"), preview)
+        self.call("open", key=self.key("主艇"))
+        for size in (240, 120):
+            op = dict(op="set", id=1, attrs={"rect": [0, 0, size, 80]})
+            self.call("edit", operations=[op], dryRun=False)
+            self.call("save")
+            self.assertEqual(self.call("scene")["meta"]["dimensions"], f"{size},80")
+            self.assertEqual(decode(path.read_bytes()).get("dimensions"), f"{size},80")
+
+    def test_generation_in_empty_linked_sub_leaves_main_packages_unchanged(self):
+        root = new_design("主艇", "Player", "1.0", "Vanilla")
+        ET.SubElement(root, "LinkedSubmarine", name="附艇", dimensions="0,0", requiredcontentpackages="Vanilla, Extra")
+        self.call("import", data=base64.b64encode(encode(root)).decode(), discard=True)
+        state = self.call("scope", scope=0)
+        after = self.call("edit", operations=[dict(op="generate")], dryRun=False)
+        self.assertTrue(after["result"]["noChange"])
+        self.assertEqual(state["revision"], after["revision"])
+        self.assertEqual(self.editor.root.get("requiredcontentpackages"), "Vanilla")
+
+    def test_undo_in_linked_sub_keeps_geometry_and_clears_deleted_selection(self):
+        root = new_design("主艇", "Player", "1.0", "Vanilla")
+        ET.SubElement(root, "LinkedSubmarine", name="附艇", dimensions="0,0")
+        self.call("import", data=base64.b64encode(encode(root)).decode(), discard=True)
+        self.call("scope", scope=0)
+        hull = dict(op="add", kind="Hull", rect=[0, 0, 110, 120])
+        ids = self.call("edit", operations=[hull], dryRun=False)["result"]["created"]
+        self.call("edit", operations=[dict(op="meta", attrs={"description": "泵房"})], dryRun=False)
+        path = Path(self.call("save")["path"])
+        self.call("focus", ids=ids)
+        self.call("view", selected=ids)
+        self.assertEqual(self.call("undo")["focus"]["ids"], ids)
+        self.call("save")
+        self.assertEqual(decode(path.read_bytes()).find("LinkedSubmarine").get("dimensions"), "110,120")
+        self.assertIsNone(self.call("undo")["focus"])
+        self.assertFalse(self.call("overview")["camera"]["selected"])
+        self.assertEqual(self.call("scene")["meta"]["dimensions"], "0,0")
+
+    def test_discard_and_clipboard_are_independent(self):
+        skin = self.add_decal()
+        source = self.call("scene")["entities"][0]
+        clip = self.call("copy", ids=[source["id"]])["clipboard"]
+        self.assertEqual(clip["textures"], 1)
+        dropped = self.call("discard")
+        self.assertFalse(dropped["hasDocument"])
+        self.assertFalse(dropped["dirty"])
+        self.assertEqual(dropped["clipboard"], clip)
+        self.assertFalse(list(self.editor.library.projects.glob("*.sub")))
+        self.call("new", name="目的艇", kind="Player", discard=True)
+        original = self.call("status")
+        ops = [dict(op="paste", x=400, y=300, clipboard=clip["token"])]
+        preview = self.call("scene", operations=ops)
+        self.assertTrue(preview["custom"][skin]["sprite"]["texture"].startswith("data:image/png;base64,"))
+        self.assertEqual(self.call("status"), original)
+        with self.assertRaises(ValueError):
+            self.call("edit", dryRun=False, operations=ops + [dict(op="remove", ids=[59999])])
+        self.assertNotIn(skin, self.editor.catalog.prefabs)
+        new = self.call("edit", dryRun=False, operations=ops)
+        self.assertEqual(new["customTextures"], 1)
+        self.assertEqual(new["catalogRevision"], original["catalogRevision"] + 1)
+        dest = Path(self.call("save")["path"])
+        self.call("edit", dryRun=False, operations=[dict(op="remove", ids=new["result"]["pasted"])])
+        self.assertTrue(self.call("status")["dirty"])
+        restored = self.call("discard")
+        self.assertFalse(restored["dirty"])
+        self.assertFalse(restored["canUndo"])
+        self.assertEqual(restored["project"], "目的艇")
+        self.assertEqual(restored["customTextures"], 1)
+        self.assertEqual(decode(dest.read_bytes()).find("Structure").get("identifier"), skin)
+        self.call("copy", ids=new["result"]["pasted"])
+        with self.assertRaisesRegex(Conflict, "剪贴板"):
+            self.call("edit", dryRun=False, operations=ops)
+
+    def test_close_respects_version_and_preserves_project_and_clipboard(self):
+        skin = self.add_decal()
+        entity = self.call("scene")["entities"][0]
+        clip = self.call("copy", ids=[entity["id"]])["clipboard"]
+        saved = self.call("save")
+        self.call("edit", operations=[dict(op="meta", attrs={"description": "未保存"})], dryRun=False)
+        self.call("focus", ids=[entity["id"]])
+        self.call("view", selected=[entity["id"]])
+        with self.assertRaises(Conflict):
+            self.call("close")
+        with self.assertRaises(Conflict):
+            self.editor.dispatch(
+                dict(action="close", discard=True, session=saved["session"], revision=saved["revision"])
+            )
+        before = self.call("overview")
+        self.assertTrue(before["dirty"])
+        self.assertEqual(before["meta"]["description"], "未保存")
+        closed = self.call("close", discard=True)
+        self.assertEqual(closed["revision"], before["revision"] + 1)
+        self.assertEqual(closed["catalogRevision"], before["catalogRevision"] + 1)
+        self.assertEqual(closed["clipboard"], clip)
+        self.assertFalse(closed["dirty"] or closed["canUndo"] or closed["canRedo"])
+        self.assertIsNone(closed["document"])
+        self.assertIsNone(self.editor.root)
+        self.assertIsNone(self.editor.scene)
+        self.assertFalse(self.editor.textures.skins)
+        self.assertNotIn(skin, self.editor.catalog.prefabs)
+        self.assertIsNone(closed["focus"])
+        self.assertFalse(self.call("overview")["activity"])
+        self.assertFalse(self.call("overview")["camera"])
+        self.assertEqual(self.call("close")["revision"], closed["revision"])
+        self.call("open", key=self.key("主艇"))
+        self.assertEqual(self.call("scene")["meta"]["description"], "")
+        self.assertEqual(self.call("status")["customTextures"], 1)
+        self.assertFalse(self.call("close")["hasDocument"])
+        self.call("new", name="新艇", kind="Shuttle")
+        pasted = self.call("edit", operations=[dict(op="paste", clipboard=clip["token"])], dryRun=False)
+        self.assertEqual(pasted["customTextures"], 1)
+        self.assertEqual(pasted["affected"][0]["identifier"], skin)
+
+    def test_empty_workspace_has_no_edit_or_export_target(self):
+        empty = self.call("close", discard=True)
+        for action in (
+            "edit",
+            "scene",
+            "inspect",
+            "mark_issue",
+            "find",
+            "copy",
+            "scope",
+            "focus",
+            "capacity",
+            "texture",
+            "undo",
+            "redo",
+            "save",
+            "export",
+            "publish",
+        ):
+            with self.subTest(action=action), self.assertRaisesRegex(ValueError, "先新建或打开蓝图"):
+                self.call(action, operations=[dict(op="meta", attrs={"name": "意外保存"})], dryRun=False)
+        self.assertEqual(self.call("status")["revision"], empty["revision"])
+        self.assertFalse(self.call("status")["hasDocument"])
+        self.assertFalse(list(self.home.rglob("*.sub")))
+
+    def test_discard_restores_import_and_never_writes_source(self):
+        data = base64.b64encode(encode(new_design("导入原图", "Player", "1.0", "Vanilla"))).decode()
+        loaded = self.call("import", data=data, discard=True)
+        self.call("edit", operations=[dict(op="meta", attrs={"description": "不保存"})], dryRun=False)
+        with self.assertRaises(Conflict):
+            self.editor.dispatch(
+                dict(action="discard", session=loaded["session"], revision=loaded["revision"])
+            )
+        restored = self.call("discard")
+        self.assertFalse(restored["dirty"])
+        self.assertEqual(restored["mainName"], "导入原图")
+        self.assertEqual(self.call("scene")["meta"]["description"], "")
+        self.assertFalse(list(self.editor.library.projects.glob("*.sub")))
+
+    def test_preview_has_its_own_pixels_and_catalog(self):
+        key = self.add_decal()
+        project = Path(self.call("save")["path"])
+        self.call("save", name="副本")
+        Image.new("RGB", (12, 8), "purple").save(asset_folder(project) / "Skins" / (key + ".png"))
+        other = self.key("主艇")
+        version = self.call("status")["catalogRevision"]
+        image = self.call("peek", key=other)["custom"][key]["sprite"]["texture"]
+        self.assertTrue(image.startswith("data:image/png;base64,"))
+        with Image.open(BytesIO(base64.b64decode(image.split(",")[1]))) as preview:
+            self.assertEqual(preview.getpixel((0, 0))[:3], (128, 0, 128))
+        with Image.open(BytesIO(self.editor.textures.skins[key].png)) as active:
+            self.assertEqual(active.getpixel((0, 0))[:3], (255, 165, 0))
+        self.assertEqual(self.call("status")["catalogRevision"], version)
+        self.call("new", name="空白", kind="Player")
+        self.assertNotIn(key, self.editor.catalog.prefabs)
+        self.call("peek", key=other)
+        self.assertNotIn(key, self.editor.catalog.prefabs)
+        self.assertNotIn(key, self.editor.catalog.definitions)
+        self.assertFalse(self.editor.textures.skins)
+
+    def test_failed_open_keeps_active_artwork(self):
+        key = self.add_decal()
+        self.call("save")
+        bad = new_design("破损", "Player", "1.0", "Vanilla")
+        ET.SubElement(bad, "Hull", ID="3", rect="not a rectangle")
+        (self.editor.library.projects / "破损.sub").write_bytes(encode(bad))
+        self.call("library", refresh=True)
+        with self.assertRaises(ValueError):
+            self.call("open", key=self.key("破损"))
+        self.assertEqual(self.call("status")["mainName"], "主艇")
+        self.assertEqual(self.call("status")["customTextures"], 1)
+        self.assertIn(key, self.editor.catalog.prefabs)
+
+    def test_import_does_not_replace_edited_project_artwork(self):
+        key = self.add_decal()
+        path = Path(self.call("save")["path"])
+        png = asset_folder(path) / "Skins" / (key + ".png")
+        original = base64.b64encode(png.read_bytes()).decode()
+        Image.new("RGB", (12, 8), "purple").save(png)
+        state = self.call("open", key=self.key("主艇"))
+        with self.assertRaisesRegex(ValueError, "同标识符"):
+            self.call("texture", name="标牌", data=original)
+        self.assertEqual(self.call("status"), state)
+        self.assertNotEqual(self.call("texture", name="橙色标牌", data=original)["key"], key)
+        self.call("save")
+        with Image.open(png) as saved:
+            self.assertEqual(saved.getpixel((0, 0))[:3], (128, 0, 128))
+
+    def test_external_asset_and_blueprint_conflicts_allow_save_as(self):
+        key = self.add_decal()
+        path = Path(self.call("save")["path"])
+        png = asset_folder(path) / "Skins" / (key + ".png")
+        Image.new("RGB", (22, 24), "purple").save(png)
+        with self.assertRaisesRegex(ValueError, "外部修改"):
+            self.call("save")
+        with Image.open(png) as original:
+            self.assertEqual(original.size, (22, 24))
+        copy = Path(self.call("save", name="副本")["path"])
+        with Image.open(asset_folder(copy) / "Skins" / (key + ".png")) as saved:
+            self.assertEqual(saved.size, (12, 8))
+        copy.write_bytes(encode(new_design("其他设计", "Player", "1.0", "Vanilla")))
+        with self.assertRaises(Conflict):
+            self.call("save")
+        self.assertEqual(decode(copy.read_bytes()).get("name"), "其他设计")
+
+    def test_save_preserves_unrelated_declarations_in_project_folder(self):
+        self.add_decal()
+        project = Path(self.call("save")["path"])
+        unrelated = asset_folder(project) / "Skins/Items.xml"
+        unrelated.write_text('<Items><Item identifier="other"/></Items>', encoding="utf-8")
+        self.call("open", key=self.key("主艇"))
+        self.call("save")
+        self.assertEqual(ET.parse(unrelated).find("Item").get("identifier"), "other")
+
+    @unittest.skipUnless(os.name == "nt", "Windows refuses to replace an open .sub")
+    def test_locked_blueprint_rolls_back_only_managed_assets(self):
+        key = self.add_decal()
+        path = Path(self.call("save")["path"])
+        folder = asset_folder(path) / "Skins"
+        note = folder / "credits.txt"
+        note.write_text("作者", encoding="utf-8")
+        self.call("undo")
+        with path.open("rb"), self.assertRaises(PermissionError):
+            self.call("save")
+        self.assertTrue(self.call("status")["dirty"])
+        self.assertEqual(decode(path.read_bytes()).find("Structure").get("identifier"), key)
+        self.assertTrue((folder / (key + ".png")).is_file())
+        self.assertTrue((folder / "index.json").is_file())
+        self.assertFalse(list(path.parent.glob(".substudio-*")))
+        self.call("save")
+        self.assertEqual(list(folder.iterdir()), [note])
+
+    def test_enabled_export_survives_project_switch_and_local_update(self):
+        key = self.add_decal()
+        self.call("save")
+        local = Path(self.call("publish")["path"])
+        filelist = local.parent / "filelist.xml"
+        manifest = ET.parse(filelist)
+        manifest.find("Structure").set("file", "LocalMods/主艇/Skins/Structures.xml")
+        manifest.write(filelist, encoding="utf-8")
+        self.configure('<package path="LocalMods/主艇/filelist.xml"/>')
+        self.call("reload")
+        self.assertTrue(self.editor.catalog.prefabs[key]["custom"])
+        self.call("new", name="空白", kind="Player")
+        self.assertEqual(self.editor.catalog.prefabs[key]["package"], "主艇")
+        graphic = self.editor.catalog.prefabs[key]["sprite"]["texture"]
+        self.assertEqual(self.editor.catalog.textures[graphic], local.parent / "Skins" / (key + ".png"))
+        self.call("open", key=self.key("主艇", "local"), discard=True)
+        self.assertTrue(self.call("status")["canUpdate"])
+        self.call("edit", operations=[dict(op="meta", attrs={"description": "本地更新"})], dryRun=False)
+        self.call("publish", update=True)
+        self.assertEqual(decode(local.read_bytes()).get("description"), "本地更新")
+        self.add_decal("新增装饰")
+        with self.assertRaisesRegex(ValueError, "新增"):
+            self.call("publish", update=True)
+        with ZipFile(BytesIO(self.call("export", pack=True))) as archive:
+            self.assertEqual(len([p for p in archive.namelist() if p.endswith(".png")]), 2)
+
+    def test_local_update_cannot_override_a_renamed_document(self):
+        local = Path(self.call("publish")["path"])
+        self.call("open", key=self.key("主艇", "local"), discard=True)
+        edit = dict(op="meta", attrs={"name": "新艇", "price": 2500})
+        renamed = self.call("edit", operations=[edit], dryRun=False)
+        self.assertFalse(renamed["canUpdate"])
+        with self.assertRaisesRegex(ValueError, "原名"):
+            self.call("publish", name="主艇", update=True)
+        self.assertTrue(self.call("status")["dirty"])
+        self.assertEqual(decode(local.read_bytes()).get("price"), "1000")
+
+    def test_local_update_requires_the_package_declarations(self):
+        self.add_decal()
+        local = Path(self.call("publish")["path"])
+        self.call("open", key=self.key("主艇", "local"), discard=True)
+        (local.parent / "Skins/Structures.xml").unlink()
+        self.call("edit", operations=[dict(op="meta", attrs={"description": "更新"})], dryRun=False)
+        with self.assertRaisesRegex(ValueError, "贴图定义"):
+            self.call("publish", update=True)
+        self.assertEqual(decode(local.read_bytes()).get("description"), "")
+
+    def test_reload_with_changed_mod_sprite_keeps_id_and_dependencies(self):
+        package = Path("LocalMods/基础素材")
+        folder = package / "部件"
+        folder.mkdir(parents=True)
+        (package / "filelist.xml").write_text(
+            '<contentpackage name="基础素材"><Item file="%ModDir%/部件/items.xml"/></contentpackage>',
+            encoding="utf-8",
+        )
+        (folder / "items.xml").write_text(
+            '<Items><Item identifier="custompump" name="泵"><Sprite texture="source.png"/>'
+            '<Pump maxflow="875"/></Item></Items>',
+            encoding="utf-8",
+        )
+        Image.new("RGB", (32, 16), "blue").save(folder / "source.png")
+        self.configure('<package path="LocalMods/基础素材/filelist.xml"/>')
+        self.call("reload")
+        key = self.call("texture", base="custompump", fromPrefab="custompump")["key"]
+        self.call("edit", dryRun=False, operations=[dict(op="add", identifier=key, x=0, y=0)])
+        saved = Path(self.call("save")["path"])
+        Image.new("RGB", (64, 32), "blue").save(folder / "source.png")
+        self.call("reload")
+        self.assertEqual(list(self.editor.textures.skins), [key])
+        self.assertEqual(self.editor.catalog.prefabs[key]["sprite"]["src"], [0, 0, 64, 32])
+        self.call("save")
+        self.call("open", key=self.key("主艇"))
+        self.assertEqual(decode(saved.read_bytes()).get("requiredcontentpackages"), "Vanilla, 基础素材")
+        with ZipFile(BytesIO(self.call("export", pack=True))) as archive:
+            item = ET.fromstring(archive.read("主艇/Skins/Items.xml")).find("Item")
+            self.assertEqual(item.get("identifier"), key)
+            self.assertEqual(item.get("variantof"), "custompump")
+            self.assertEqual(item.find("Sprite").get("texture"), f"%ModDir%/Skins/{key}.png")
+            with Image.open(BytesIO(archive.read(f"主艇/Skins/{key}.png"))) as image:
+                self.assertEqual(image.size, (64, 32))

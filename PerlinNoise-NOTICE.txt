@@ -1,0 +1,13 @@
+Perlin noise in web/light-noise.js
+
+The lighting sampler adapts Adrian Biagioli's (Flafla2) Perlin noise
+implementation in Barotrauma, using Ken Perlin's standard permutation table.
+
+Source
+https://github.com/Regalis11/Barotrauma/blob/3c09ebe02f3555822dc2c70278dff19cb51470c0/Barotrauma/BarotraumaShared/SharedSource/ProcGen/PerlinNoise.cs
+
+Creative Commons Attribution 4.0 International (CC BY 4.0)
+https://creativecommons.org/licenses/by/4.0/
+
+SubStudio uses a JavaScript implementation specialized for the z = 0.5
+slice and the four frequencies used for lighting.

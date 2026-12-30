@@ -1,0 +1,551 @@
+@import './instruments.css';
+
+#device {
+  --surface: #0c100e;
+  --paper: #131c19;
+  --raised: #24352f;
+  --field: #080c0b;
+  --ink: #e4d9a7;
+  --muted: #a1b9a9;
+  --stroke: #425c51;
+  --line: 1px solid #32463b;
+  --border: 1px solid var(--stroke);
+  --accent: #9ad5a3;
+  --accent-soft: #314b39;
+  --accent-ink: #0a1210;
+  --armed: #ffcf74;
+  --peer-label: #030402ee;
+  --sans: 'Barotrauma', 'Barotrauma CJK', 'Microsoft YaHei UI', sans-serif;
+  --mono: 'Barotrauma', 'Barotrauma CJK', 'Microsoft YaHei UI', sans-serif;
+  position: fixed;
+  z-index: 18;
+  color-scheme: dark;
+  display: flex;
+  flex-direction: column;
+  background: none;
+  border: 0;
+  max-height: var(--space, calc(100dvh - 44px));
+  color: var(--ink);
+  font: 14px/1.26 var(--sans);
+}
+#device.paired {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 8px;
+  pointer-events: none;
+}
+.device-unit {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-width: 0;
+  width: 100%;
+  min-height: 0;
+  max-height: var(--space, calc(100dvh - 44px));
+  container: device / inline-size;
+  pointer-events: auto;
+  color: var(--ink);
+  isolation: isolate;
+  border: 1px solid #44494e;
+  background: #080a09;
+  box-shadow: 0 9px 24px #0006;
+  padding-bottom: 12px;
+}
+#device:not(.paired) .device-unit {
+  flex: auto;
+}
+.device-unit[data-pane='pins'] {
+  padding-bottom: 8px;
+}
+.device-unit[data-pane='pins']::before {
+  content: '';
+  position: absolute;
+  inset: 34px 0 0;
+  z-index: -1;
+  pointer-events: none;
+  border-image: var(--bt-connectionpanel) var(--bt-connectionpanel-slice) fill / 9px 11px 12px 8px stretch;
+}
+#device.moving .device-unit {
+  opacity: 0.91;
+}
+#device .device-unit .scroll {
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #7d9181 #13221e66;
+}
+#device.paired .device-unit:first-child .rack-scroll {
+  --peer-right: 0px;
+}
+#device.paired .device-unit:last-child .rack-scroll {
+  --peer-left: 0px;
+}
+#device.paired .device-unit:first-child .cable-peer.right {
+  left: auto;
+  right: 4px;
+  max-width: calc(var(--pin-inset) - 28px);
+}
+#device.paired .device-unit:last-child .cable-peer.left {
+  right: auto;
+  left: 4px;
+  max-width: calc(var(--pin-inset) - 28px);
+}
+#device.paired .device-unit:first-child .cable-peer.right,
+#device.paired .device-unit:last-child .cable-peer.left {
+  padding-inline: 3px;
+}
+#device.paired .device-unit:first-child .cable-peer.right span,
+#device.paired .device-unit:last-child .cable-peer.left span {
+  display: none;
+}
+#device.paired .device-unit:first-child .cable-peer.right code,
+#device.paired .device-unit:last-child .cable-peer.left code {
+  display: block;
+  font: 600 10px var(--mono);
+}
+@media (max-width: 700px) {
+  #device.paired {
+    flex-direction: column;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    align-items: stretch;
+    pointer-events: auto;
+  }
+  #device.paired .device-unit {
+    flex: none;
+    max-height: 65dvh;
+  }
+}
+
+.device-grip {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 35px;
+  flex: none;
+  padding: 0 5px 0 11px;
+  touch-action: none;
+  cursor: grab;
+  background: #f2f3f5;
+  color: #1b1e23;
+  border-bottom: 1px solid #34383e;
+  font:
+    13px 'Microsoft YaHei UI',
+    sans-serif;
+}
+:root[data-theme='dark'] .device-grip {
+  background: #202327;
+  color: #d4d6da;
+  border-color: #404348;
+}
+.device-grip strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+.device-grip code {
+  opacity: 0.65;
+  font-size: 11px;
+  flex: none;
+}
+.device-grip i {
+  height: 100%;
+  min-width: 14px;
+  flex: 1;
+}
+#device.moving .device-grip {
+  cursor: grabbing;
+}
+#device .device-grip button {
+  padding: 0 7px;
+  flex: none;
+  color: inherit;
+  background: transparent;
+  height: 26px;
+  font:
+    12px 'Microsoft YaHei UI',
+    sans-serif;
+}
+#device .device-grip button:hover {
+  background: #929ba42b;
+}
+#device .device-grip button[aria-pressed='true'] {
+  box-shadow: inset 0 -2px #df3848;
+  font-weight: 600;
+}
+#device .device-grip button:is([data-device], [data-device-pair]) > .icon {
+  display: none;
+}
+#device .device-grip button:is([data-unpair], [data-action='device-close']) {
+  padding: 0 4px;
+}
+@container device (max-width:440px) {
+  .device-grip {
+    gap: 2px;
+    padding-left: 8px;
+  }
+  .device-grip code {
+    display: none;
+  }
+  #device .device-grip button {
+    padding: 0 5px;
+  }
+}
+@container device (max-width:334px) {
+  #device .device-grip button[data-device-pair] span {
+    display: none;
+  }
+  #device .device-grip button[data-device-pair] > .icon {
+    display: block;
+  }
+}
+.locker-scroll {
+  min-height: 0;
+  padding: 7px 22px 2px;
+  overflow-y: auto;
+}
+.locker-scroll .inventory .slots {
+  --slot-size: 70px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  max-width: calc((var(--slot-size) + 5px) * var(--slot-columns) - 5px);
+  margin-inline: auto;
+  gap: 5px;
+}
+.locker-scroll .inventory.compact-slots .slots {
+  --slot-size: 45px;
+}
+.locker-scroll .inventory .slot {
+  flex: 0 0 calc((100% + 5px) / var(--slot-columns) - 5px);
+  min-width: 0;
+}
+.locker-scroll .slot-group {
+  flex-basis: 100%;
+}
+.locker-scroll .inventory.compact-slots .slot-index {
+  position: absolute;
+}
+.locker-scroll .inventory-head strong {
+  font: 15px var(--sans);
+  color: var(--ink);
+}
+#device .inventory-head span {
+  font: 13px var(--sans);
+  color: #b4bfad;
+}
+#device .inventory-head {
+  gap: 8px;
+}
+#device .inventory-head [data-slot-size] {
+  height: 23px;
+  background: none;
+  border: 0;
+  color: var(--muted);
+  padding: 0;
+  gap: 3px;
+  min-height: 0;
+  font: 12px var(--sans);
+}
+#device .inventory-head [data-slot-size]:hover {
+  color: var(--ink);
+}
+.game-hud .inventory .slot:not(.drop-target):not(.just-filled),
+.game-hud #device .inventory .slot:not(.drop-target):not(.just-filled) {
+  background: var(--bt-inventoryslot) center/100% 100% no-repeat;
+  border: 0;
+  box-shadow: none;
+  color: #b6bfae;
+}
+.game-hud .inventory .slot:hover:not(:disabled) {
+  filter: brightness(1.3);
+  outline: 1px solid #bad9b1;
+  outline-offset: -1px;
+}
+.game-hud .inventory .slot .slot-index {
+  left: 4px;
+  top: 2px;
+  background: none;
+  color: #96a89b99;
+  font: 12px var(--mono);
+}
+.game-hud .inventory .slot.filled .slot-index {
+  display: none;
+}
+.game-hud .inventory .slot b {
+  font:
+    15px/1 'Barotrauma',
+    sans-serif;
+  padding: 0 3px 4px 0;
+  color: #f6f6df;
+  text-shadow:
+    -1px 0 #000,
+    1px 0 #000,
+    0 1px 2px #000,
+    0 -1px #000;
+  background: none;
+}
+.game-hud .inventory.compact-slots .slot b {
+  font-size: 12px;
+  padding: 0 2px 3px 0;
+}
+.game-hud .inventory .slot .slot-guide {
+  max-width: 73%;
+  max-height: 73%;
+  opacity: 0.37;
+  pointer-events: none;
+}
+.game-hud .inventory .slot .icon {
+  display: none;
+}
+.game-hud .inventory .slot.drop-target {
+  outline: 2px solid #92d8a6;
+  outline-offset: -2px;
+  background: #214234;
+}
+.game-hud .inventory .slot.incompatible {
+  outline-color: #d97669;
+  background: #633733;
+}
+#device .slot-group {
+  font: 13px var(--sans);
+  color: var(--muted);
+}
+.rack-legend {
+  position: absolute;
+  z-index: 3;
+  bottom: 4px;
+  left: 16px;
+  right: 16px;
+  text-align: center;
+  color: #cfc89b;
+  pointer-events: none;
+  font: 12px/1 var(--sans);
+}
+.rack-legend output:empty {
+  display: none;
+}
+.rack-scroll {
+  margin-left: calc(-1 * var(--peer-left));
+  margin-right: calc(-1 * var(--peer-right));
+  padding-inline: var(--peer-left) var(--peer-right);
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  pointer-events: none;
+  scrollbar-width: thin;
+}
+
+.jack-board {
+  position: relative;
+  pointer-events: auto;
+  isolation: isolate;
+  flex: none;
+}
+.jack-art {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+#device .jack-board button {
+  position: absolute;
+  padding: 0;
+  margin: 0;
+  background: none;
+  border: 0;
+  gap: 0;
+  outline-offset: 2px;
+  touch-action: none;
+  pointer-events: auto;
+  transform: none;
+  font: 500 13px var(--sans);
+}
+#device .socket-target {
+  z-index: 2;
+  width: max-content;
+  max-width: calc(50% - var(--pin-inset) + 15px);
+  min-width: 42px;
+  height: 42px;
+  margin-top: -21px !important;
+  flex-direction: row;
+  cursor: crosshair;
+}
+#device .socket-target.output {
+  flex-direction: row-reverse;
+}
+#device:not(.routing) .socket-target i.plug {
+  cursor: grab;
+}
+#device .socket-target i {
+  position: relative;
+  width: 42px;
+  height: 42px;
+  flex: none;
+  border-radius: 50%;
+  transition: box-shadow 0.18s var(--ease-out);
+}
+
+#device .socket-target span {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  background:
+    var(--bt-connectionpanellabel) center/100% 100% no-repeat,
+    #5e92bc;
+  background-blend-mode: multiply;
+  color: #eef4fc;
+  font: 14px/22px var(--sans);
+  padding: 0 10px;
+  text-shadow: 0 1px 1px #000a;
+}
+#device .socket-target.power span {
+  background-color: #d6726e;
+  color: #fff6ee;
+}
+#device .socket-target:is(:hover:not(:disabled), .drop, .armed, :focus-visible) i {
+  background: var(--bt-connectionpanelconnection-hover) center/110% no-repeat;
+  box-shadow: 0 0 0 1px #ffd557;
+}
+#device .socket-target:is(:hover:not(:disabled), .drop, .armed, :focus-visible) span {
+  background-color: var(--armed);
+  color: #101510;
+  text-shadow: none;
+}
+#device .socket-target:disabled {
+  cursor: default;
+}
+#device.routing .socket-target:disabled:not(.armed) > span {
+  opacity: 0.58;
+}
+#device .jack-board .cable-span {
+  z-index: 1;
+  margin-top: -9px;
+  height: 18px;
+  transform-origin: 0 50%;
+  cursor: grab;
+}
+#device .jack-board .cable-peer {
+  z-index: 3;
+  margin-top: -12px;
+  height: 24px;
+  line-height: 18px;
+  background: var(--peer-label);
+  color: var(--ink);
+  border: none;
+  padding: 2px 8px;
+
+  font-size: 12px;
+  cursor: pointer;
+}
+#device .cable-peer.left {
+  right: 100%;
+  max-width: var(--peer-left);
+  border: 0;
+}
+#device .cable-peer.right {
+  left: 100%;
+  max-width: var(--peer-right);
+}
+#device.routing .jack-board .cable-peer {
+  pointer-events: none;
+  opacity: 0.68;
+}
+#device.routing .jack-board .cable-span {
+  pointer-events: none;
+}
+#device.edge-right .cable-peer.right {
+  left: auto;
+  right: calc(8px - var(--peer-right));
+  max-width: calc(var(--peer-right) + var(--pin-inset) - 34px);
+}
+#device.edge-left .cable-peer.left {
+  left: calc(-1 * var(--peer-left));
+  right: auto;
+  max-width: calc(var(--peer-left) + var(--pin-inset) - 26px);
+}
+#device .cable-peer code,
+#device.tight-left .cable-peer.left span,
+#device.tight-right .cable-peer.right span {
+  display: none;
+}
+#device.tight-left .cable-peer.left,
+#device.tight-right .cable-peer.right {
+  padding-inline: 4px;
+}
+#device.tight-left .cable-peer.left code,
+#device.tight-right .cable-peer.right code {
+  display: block;
+  pointer-events: none;
+  font: 600 10px var(--mono);
+}
+#device .jack-board .cable-peer:is(.lit, :hover, :focus-visible) {
+  background: var(--armed);
+  color: #101419;
+}
+@media (max-width: 450px) {
+  .device-grip {
+    gap: 4px;
+    padding-left: 10px;
+  }
+  .device-grip button {
+    padding-inline: 5px;
+  }
+  #device .socket-target span {
+    padding-inline: 4px;
+    font-size: 11px;
+  }
+  #device .jack-board .cable-peer {
+    padding-inline: 3px;
+    font-size: 11px;
+  }
+}
+@media (min-width: 1580px) {
+  #device .jack-board .cable-peer,
+  #device .socket-target span {
+    font-size: 14px;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .socket-target.inserted i::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    border: 2px solid var(--accent);
+    border-radius: 50%;
+    animation: jack-contact 420ms var(--ease-out) both;
+  }
+  #device.device-enter .device-unit {
+    animation: item-hud-in 0.145s var(--ease-out) both;
+  }
+}
+@keyframes item-hud-in {
+  from {
+    opacity: 0;
+    transform: scale(0.989);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes jack-contact {
+  from {
+    opacity: 0;
+    transform: scale(0.72);
+  }
+  28% {
+    opacity: 1;
+    transform: scale(1.05);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.48);
+  }
+}

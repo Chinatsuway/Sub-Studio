@@ -1,0 +1,177 @@
+.game-hud :is(#wire-palette, #modal.stock-dialog, #zoom, #view-menu) {
+  color-scheme: dark;
+  --sans: 'Barotrauma', 'Barotrauma CJK', 'Microsoft YaHei UI', sans-serif;
+  --mono: 'Barotrauma', 'Barotrauma CJK', 'Microsoft YaHei UI', sans-serif;
+  --ink: #e4d9a7;
+  --muted: #a4b8a8;
+  --field: #070c0a;
+  --paper: #090f0d;
+  --surface: #101c18;
+  --stroke: #486555;
+  --edge: #42604f;
+  --divider: #304239;
+  --line: 1px solid #354c40;
+  --border: 1px solid #4d655a;
+  --raised: #1c352b;
+  --accent: #a9d4bb;
+  --accent-ink: #101714;
+  --accent-soft: #273e32;
+  font-family: var(--sans);
+  color: var(--ink);
+}
+
+.game-hud #modal.stock-dialog input[type='number'] {
+  background: #090c0a;
+  color: #a9d4bb;
+  border-image: var(--bt-guitextbox) var(--bt-guitextbox-slice) fill/4px stretch;
+}
+.game-hud #modal.stock-dialog :is(.dialog-actions button, #stock-max) {
+  color: var(--ink);
+  background: none;
+  border: 0;
+  border-image: var(--bt-guibuttonsmall) var(--bt-guibuttonsmall-slice) fill/4px stretch;
+}
+.game-hud #modal.stock-dialog :is(.dialog-actions button, #stock-max):hover {
+  border-image-source: var(--bt-guibuttonsmall-hover);
+}
+.game-hud #modal.stock-dialog #stock-range {
+  accent-color: #a9d4bb;
+}
+.game-hud #wire-palette {
+  background: none;
+  border: none;
+  border-image: var(--bt-guiframe) var(--bt-guiframe-slice) fill/17px 13px stretch;
+  width: 87px;
+  padding: 10px 10px 13px;
+}
+.game-hud #wire-palette .wire-reels {
+  background: #050706;
+  border: 1px solid #516f60;
+  scrollbar-color: #8aa091 #1a2421;
+  scrollbar-width: thin;
+}
+.game-hud #wire-palette .wire-reels button {
+  padding: 5px;
+  box-shadow: none;
+  height: 48px;
+  border: 0;
+}
+.game-hud #wire-palette .wire-reels button::before {
+  display: none;
+}
+.game-hud #wire-palette .wire-reels button:hover {
+  background-color: #7c98844a;
+}
+.game-hud #wire-palette .wire-reels button[aria-pressed='true'] {
+  background: #3855489c;
+}
+.game-hud #wire-palette > button {
+  font: 13px var(--sans);
+  height: 27px;
+  border: 0;
+}
+.game-hud #wire-palette > button.auto {
+  color: var(--ink);
+  background: none;
+}
+.game-hud #wire-palette > button.auto::before {
+  content: '';
+  width: 14px;
+  height: 14px;
+  background: var(--bt-indicatorlightgreen-selected) center/contain no-repeat;
+}
+.game-hud #wire-palette > button.auto .icon {
+  display: none;
+}
+.game-hud #modal.stock-dialog {
+  border: 0;
+  box-shadow: none;
+  border-image: var(--bt-itemui) var(--bt-itemui-slice) fill/31px 27px 28px 26px stretch;
+  background: none;
+  padding: 3px 8px 9px;
+  filter: drop-shadow(0 3px 12px #0007);
+}
+.game-hud #modal.stock-dialog::before,
+.game-hud #modal.stock-dialog::after {
+  display: none;
+}
+.game-hud
+  #modal.stock-dialog
+  :is(.dialog-head, .dialog-actions, .dialog-body, .dialog-head i, .stock-step button) {
+  background: none;
+  border: 0;
+  box-shadow: none;
+}
+.game-hud #modal.stock-dialog :is(.dialog-head, .dialog-actions) {
+  height: auto;
+  padding: 8px 14px;
+}
+.game-hud #modal.stock-dialog .dialog-head {
+  padding-top: 0;
+}
+.game-hud #modal.stock-dialog .dialog-head strong {
+  font: 15px var(--sans);
+}
+.game-hud #modal.stock-dialog .dialog-head strong::before {
+  display: none;
+}
+.game-hud #modal.stock-dialog .stock-item canvas {
+  background: var(--bt-inventoryslot) center/100% 100%;
+  border: 0;
+}
+.game-hud #modal.stock-dialog #stock-minus,
+.game-hud #modal.stock-dialog #stock-plus {
+  background: var(--bt-guiminusbutton) center/26px no-repeat;
+}
+.game-hud #modal.stock-dialog #stock-plus {
+  background-image: var(--bt-guiplusbutton);
+}
+.game-hud #stock-plus .icon,
+.game-hud #stock-minus .icon {
+  display: none;
+}
+.game-hud #modal.stock-dialog #stock-range {
+  height: 29px;
+}
+.game-hud #modal.stock-dialog #stock-total {
+  font-size: 13px;
+  color: #a9d4bb;
+}
+.game-hud #stage :is(#zoom, #view-menu) {
+  border: 0;
+  padding: 3px 6px;
+  background: #0b110e;
+  border-image: var(--bt-guiframe) var(--bt-guiframe-slice) fill/11px 10px stretch;
+  box-shadow: 0 3px 6px #0004;
+}
+.game-hud #stage .float button {
+  color: #d5dab8;
+  font-family: var(--sans);
+  background: none;
+  border: 0;
+  font-weight: 400;
+}
+.game-hud #stage .float button + button {
+  background: var(--bt-verticalline) left/1px 70% no-repeat;
+}
+.game-hud #stage .float button:hover:not(:disabled),
+.game-hud #stage #view-menu button.active {
+  color: #cae7cc;
+  background-color: #274136;
+}
+.game-hud #zoom [data-action='in'] .icon,
+.game-hud #zoom [data-action='out'] .icon {
+  display: none;
+}
+.game-hud #zoom :is([data-action='in'], [data-action='out'])::before {
+  content: '';
+  background: var(--bt-guiplusbutton) center/contain no-repeat;
+  width: 18px;
+  height: 18px;
+}
+.game-hud #zoom [data-action='out']::before {
+  background-image: var(--bt-guiminusbutton);
+}
+.game-hud #device {
+  font-synthesis: none;
+}

@@ -1,0 +1,39 @@
+export async function call(action, args = {}) {
+  const response = await fetch('/api', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...args, action }),
+  })
+  return readResponse(response, action === 'export')
+}
+export async function readResponse(response, binary = false) {
+  if (!response.ok) {
+    const body = await response.text()
+    let message = body
+    try {
+      message = JSON.parse(body).error
+    } catch {}
+    const err = Error(message)
+    err.status = response.status
+    throw err
+  }
+  return binary ? response.blob() : response.json()
+}
+export async function loadCatalog() {
+  const r = await fetch('/api/catalog')
+  if (!r.ok) throw Error('无法读取游戏资源')
+  return r.json()
+}
+export async function waitForStudio() {
+  for (;;) {
+    const r = await fetch('/health')
+    if (!r.ok) throw Error('无法连接本地编辑器')
+    const status = await r.json()
+    if (status.error) throw Error(status.error)
+    if (status.ready) return
+    await new Promise((resolve) => setTimeout(resolve, 300))
+  }
+}
+export function guard(s) {
+  return { revision: s.revision, session: s.session }
+}

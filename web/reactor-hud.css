@@ -1,0 +1,522 @@
+#device .instrument .reactor-ui,
+#device .instrument .battery-ui {
+  --face-font: 'Barotrauma CJK', var(--sans);
+  font: 15px/1.25 var(--face-font);
+  color: var(--screen-ink);
+  font-variant-numeric: tabular-nums;
+}
+#device .instrument .reactor-ui {
+  --gap: clamp(6px, 1.2cqw, 13px);
+  display: flex;
+  gap: var(--gap);
+}
+#device .instrument .reactor-ui button[data-control] {
+  padding: 0;
+  height: auto;
+  min-height: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  font: inherit;
+  color: inherit;
+  letter-spacing: 0;
+}
+#device .reactor-ui button:not(:disabled):hover {
+  filter: brightness(1.16);
+}
+#device .reactor-ui button:disabled {
+  opacity: 0.45;
+}
+#device .reactor-ui .reactor-fuel {
+  flex: none;
+  align-self: start;
+  display: grid;
+  gap: 7px;
+  justify-items: center;
+  padding: 10px 8px;
+  text-align: center;
+  font-size: 12px;
+  border-image: var(--bt-itemui) var(--bt-itemui-slice) fill / 9px stretch;
+}
+#device .reactor-fuel > div {
+  max-height: clamp(195px, 32cqw, 282px);
+  display: grid;
+  gap: 4px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+#device .instrument .reactor-fuel .fuel-cell {
+  display: grid;
+  place-content: center;
+  width: clamp(43px, 6.1cqw, 62px);
+  aspect-ratio: 1;
+  height: auto;
+  position: relative;
+  padding: 0;
+  border: 0;
+  background: var(--bt-inventoryslot) center/100% 100% no-repeat;
+  box-shadow: none;
+}
+#device .instrument .reactor-fuel .fuel-cell.drop-target {
+  box-shadow: inset 0 0 0 2px var(--screen-mint);
+}
+#device .instrument .reactor-fuel .fuel-cell.incompatible {
+  box-shadow: inset 0 0 0 2px var(--screen-red);
+}
+.reactor-fuel .fuel-cell canvas {
+  position: absolute;
+  inset: 4px;
+  width: calc(100% - 8px);
+  height: calc(100% - 8px);
+  pointer-events: none;
+}
+.reactor-fuel .slot-guide {
+  position: absolute;
+  width: 73%;
+  inset: 13.5%;
+  opacity: 0.37;
+  pointer-events: none;
+}
+.reactor-fuel [data-rod] {
+  position: absolute;
+  bottom: 3px;
+  height: 4px;
+  left: 7%;
+  right: 7%;
+  background: #141910;
+  pointer-events: none;
+}
+.reactor-fuel [data-rod]::after {
+  content: '';
+  display: block;
+  background: #74bc79;
+  width: var(--fuel);
+  height: 100%;
+}
+.reactor-console {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 4fr);
+  grid-template-rows: clamp(62px, 8.3cqw, 82px) auto;
+  gap: var(--gap);
+}
+.reactor-alarms,
+.reactor-controls {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-evenly;
+  background: var(--bt-horizontalline) bottom/100% 2px no-repeat;
+  padding-bottom: var(--gap);
+}
+.reactor-alarms > div {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--gap);
+  line-height: 1.18;
+  font-size: clamp(12px, 1.8cqw, 17px);
+}
+.reactor-alarms i,
+.reactor-controls [data-control='auto'] b {
+  width: clamp(25px, 4.4cqw, 42px);
+  aspect-ratio: 1;
+  position: relative;
+  background: var(--bt-indicatorlightred) center/contain no-repeat;
+}
+.reactor-alarms i::after,
+.reactor-indicators [data-alarm]::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background: var(--bt-indicatorlightred-selected) center/contain no-repeat;
+}
+.reactor-alarms .lit i::after,
+.reactor-indicators .lit::before {
+  animation: reactor-alert 0.25s ease-in-out infinite alternate;
+}
+@keyframes reactor-alert {
+  from {
+    opacity: 0.15;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.reactor-controls {
+  background:
+    var(--bt-verticalline) left/2px 100% no-repeat,
+    var(--bt-horizontalline) bottom/100% 2px no-repeat;
+}
+#device .instrument .reactor-ui .reactor-controls [data-control='auto'] {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  height: 100%;
+  width: 55%;
+  gap: var(--gap);
+  line-height: 1.12;
+}
+.reactor-controls [data-control='auto'] i {
+  height: 92%;
+  aspect-ratio: 44/124;
+  background: var(--bt-switchvertical) center/contain no-repeat;
+}
+.reactor-controls [data-control='auto'][aria-pressed='true'] i {
+  background-image: var(--bt-switchvertical-selected);
+}
+.reactor-controls [data-control='auto'] b {
+  background-image: var(--bt-indicatorlightyellow);
+}
+.reactor-controls [data-control='auto'][aria-pressed='true']:enabled b {
+  background-image: var(--bt-indicatorlightyellow-selected);
+}
+#device .instrument .reactor-ui .reactor-controls [data-control='power_on'] {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  align-self: stretch;
+  width: clamp(62px, 8.2cqw, 86px);
+  border-image: var(--bt-powerbuttonframe) var(--bt-powerbuttonframe-slice) fill / 4px 7px stretch;
+  font-size: clamp(11px, 1.4cqw, 14px);
+  position: relative;
+}
+.reactor-controls [data-control='power_on']::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -32%;
+  width: 2px;
+  background: var(--bt-verticalline) center/100% 100%;
+}
+.reactor-controls [data-control='power_on'] span {
+  margin-top: -4px;
+  display: flex;
+  gap: 0.25em;
+  align-items: center;
+  padding: 0 5px;
+  background: #0a0c09;
+}
+.reactor-controls [data-control='power_on'] i {
+  width: 1.12em;
+  aspect-ratio: 1;
+  background: var(--bt-indicatorlightpower) center/contain no-repeat;
+}
+.reactor-controls [data-control='power_on'][aria-pressed='true'] i {
+  background-image: var(--bt-indicatorlightpower-selected);
+}
+.reactor-controls [data-control='power_on'] b {
+  width: 86%;
+  flex: 1;
+  min-height: 0;
+  margin-bottom: 4px;
+  background: var(--bt-powerbutton) center/contain no-repeat;
+}
+.reactor-controls [data-control='power_on']:hover b {
+  background-image: var(--bt-powerbutton-hover);
+}
+.reactor-controls [data-control='power_on']:active b {
+  background-image: var(--bt-powerbutton-pressed);
+}
+.reactor-instruments {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 1.65cqw;
+}
+.reactor-meters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--gap);
+}
+.reactor-meter span {
+  display: block;
+  text-align: center;
+  padding-bottom: var(--gap);
+  font-size: clamp(13px, 1.9cqw, 18px);
+}
+.reactor-meter canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+#device .reactor-channel .inst-slide,
+#device .battery-input .inst-slide {
+  display: flex;
+  margin: 0;
+  padding: 0;
+  align-items: center;
+}
+#device .reactor-channel .inst-slide {
+  margin-top: calc(var(--gap) * 0.65);
+}
+#device .instrument :is(.reactor-channel, .battery-input) input[type='range'] {
+  width: 100%;
+  margin: 0;
+  height: clamp(24px, 3.5cqw, 34px);
+  border: none;
+  background: transparent;
+  padding: 0;
+  appearance: none;
+  position: relative;
+}
+#device .instrument :is(.reactor-channel, .battery-input) input[type='range']::-webkit-slider-runnable-track {
+  height: 100%;
+  border: 0;
+  border-image: var(--bt-deviceslider-guiframehorizontal) var(--bt-deviceslider-guiframehorizontal-slice)
+    fill / 48% 13px stretch;
+  box-shadow: none;
+  background: none;
+}
+#device .instrument :is(.reactor-channel, .battery-input) input[type='range']::-webkit-slider-thumb {
+  appearance: none;
+  margin: 0;
+  width: clamp(24px, 3.5cqw, 34px);
+  height: 100%;
+  border: 0;
+  box-shadow: none;
+  background: var(--bt-deviceslider-guibuttonhorizontal) center/contain no-repeat;
+}
+#device .instrument :is(.reactor-channel, .battery-input) input[type='range']:enabled:hover::-webkit-slider-thumb {
+  background-image: var(--bt-deviceslider-guibuttonhorizontal-hover);
+}
+.reactor-indicators {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+}
+#device .reactor-ui .reactor-indicators [data-alarm] {
+  display: grid;
+  place-items: center;
+  position: relative;
+  isolation: isolate;
+  min-height: clamp(29px, 4.1cqw, 41px);
+  font: 600 clamp(11px, 1.53cqw, 15px)/1 var(--face-font);
+  white-space: nowrap;
+  color: #1b1b16;
+  background: var(--bt-indicatorbutton) center/100% 100% no-repeat;
+}
+#device .reactor-ui .reactor-indicators [data-alarm]::before {
+  z-index: -1;
+  background: var(--bt-indicatorbutton-selected) center/100% 100% no-repeat;
+}
+#device .reactor-ui .reactor-indicators [data-alarm='scram'].lit::before {
+  opacity: 1;
+  animation: none;
+}
+.reactor-monitor {
+  display: flex;
+  gap: var(--gap);
+  padding-left: var(--gap);
+  min-width: 0;
+  background: var(--bt-verticalline) left/2px 100% no-repeat;
+}
+.reactor-temperature {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  width: clamp(22px, 3.3cqw, 34px);
+  gap: 4px;
+}
+#device .instrument .reactor-ui .reactor-temperature button[data-control='temperature_boost'] {
+  aspect-ratio: 1;
+  width: 100%;
+  flex: none;
+  background: var(--bt-guiplusbutton) center/contain no-repeat;
+}
+#device .instrument .reactor-ui .reactor-temperature [data-control='temperature_boost'][data-value='-1'] {
+  background-image: var(--bt-guiminusbutton);
+}
+.reactor-temperature canvas {
+  width: 100%;
+  flex: 1 1 0;
+  min-height: 0;
+}
+.reactor-readings {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: calc(0.7 * var(--gap));
+  font-size: clamp(13px, 1.8cqw, 19px);
+}
+.reactor-readings > div:first-child {
+  color: #b0c4de;
+}
+.reactor-readings > div:last-child {
+  color: goldenrod;
+}
+.reactor-screen {
+  flex: 1;
+  position: relative;
+  border-image: var(--bt-innerframered) var(--bt-innerframered-slice) fill / 6px stretch;
+}
+.reactor-screen canvas {
+  position: absolute;
+  top: 3%;
+  left: 5%;
+  width: 90%;
+  height: 94%;
+}
+
+#device .battery-ui {
+  width: 88%;
+  margin: clamp(12px, 4cqw, 24px) auto 5px;
+  display: grid;
+  gap: 12px;
+}
+.battery-caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: clamp(13px, 3.2cqw, 18px);
+}
+.battery-caption > span:first-child {
+  font-size: 1.08em;
+}
+.battery-input {
+  position: relative;
+  margin: 0 4% 5px;
+}
+.battery-bands {
+  position: absolute;
+  inset: 7% 2.7%;
+  overflow: hidden;
+}
+.battery-bands i {
+  position: absolute;
+  inset: 0;
+  background-color: #ffac36;
+}
+.battery-bands .high {
+  background-color: #de3734;
+}
+#device .instrument .battery-input input[type='range'] {
+  height: clamp(26px, 6.5cqw, 35px);
+}
+#device .instrument .battery-input input[type='range']::-webkit-slider-runnable-track {
+  border-image: var(--bt-devicesliderseethrough-guiframehorizontal)
+    var(--bt-devicesliderseethrough-guiframehorizontal-slice) fill / 48% 15px stretch;
+}
+#device .instrument .battery-input input[type='range']::-webkit-slider-thumb {
+  width: clamp(26px, 6.5cqw, 35px);
+  background-image: var(--bt-devicesliderseethrough-guibuttonhorizontal);
+}
+.battery-gauge {
+  position: relative;
+  width: 110%;
+  margin-left: -5%;
+  height: clamp(49px, 12cqw, 72px);
+  border-image: var(--bt-deviceprogressbar-guiframe) var(--bt-deviceprogressbar-guiframe-slice) fill / 48%
+    25px stretch;
+}
+.battery-gauge i {
+  position: absolute;
+  inset: 0 25px;
+  background: var(--fill) var(--bt-deviceprogressbar-slider) var(--origin) center/var(--sample) 100% no-repeat;
+  background-blend-mode: multiply;
+  mask: var(--bt-deviceprogressbar-slider) var(--origin) center/var(--sample) 100% no-repeat;
+  clip-path: inset(0 calc(100% - var(--charge)) 0 0);
+}
+@container device (max-width: 690px) {
+  #device .instrument .reactor-ui,
+  #device .instrument .battery-ui {
+    font-size: 13px;
+  }
+  #device .reactor-ui .reactor-fuel {
+    padding: 8px 5px;
+  }
+  #device .battery-ui {
+    width: 92%;
+  }
+}
+@container device (max-width: 610px) {
+  .reactor-console {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 0.79fr);
+    grid-template-rows: 54px auto clamp(148px, 34cqw, 193px);
+  }
+  .reactor-instruments,
+  .reactor-monitor {
+    grid-column: 1/-1;
+  }
+  .reactor-monitor {
+    padding: 10px 0 0;
+    background: var(--bt-horizontalline) top/100% 2px no-repeat;
+  }
+  .reactor-alarms > div {
+    gap: 3px;
+  }
+  .reactor-alarms i,
+  .reactor-controls [data-control='auto'] b {
+    width: 20px;
+  }
+  #device .instrument .reactor-ui .reactor-controls [data-control='auto'] {
+    gap: 5px;
+  }
+  .reactor-meters canvas {
+    max-height: 102px;
+    object-fit: contain;
+  }
+}
+@container device (max-width: 454px) {
+  #device .instrument .reactor-ui {
+    flex-direction: column-reverse;
+  }
+  .reactor-console {
+    grid-template-rows: 50px auto 129px;
+  }
+  .reactor-meters canvas {
+    max-height: 88px;
+  }
+  .reactor-temperature {
+    width: 20px;
+  }
+  #device .reactor-ui .reactor-indicators [data-alarm] {
+    min-height: 25px;
+  }
+  #device .reactor-ui .reactor-fuel {
+    flex-direction: row;
+    display: flex;
+    align-items: center;
+    padding: 6px;
+  }
+  #device .reactor-fuel > div {
+    display: flex;
+    overflow-x: auto;
+    max-width: 100%;
+  }
+  #device .instrument .reactor-fuel .fuel-cell {
+    width: clamp(32px, 9cqw, 40px);
+    flex: none;
+  }
+  .reactor-alarms i {
+    width: 16px;
+  }
+  #device .reactor-controls [data-control='auto'] b {
+    display: none;
+  }
+  .reactor-controls [data-control='power_on']::before {
+    left: -8%;
+  }
+  .reactor-alarms > div {
+    font-size: 11px;
+  }
+  .battery-caption {
+    font-size: 12px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .reactor-alarms .lit i::after,
+  .reactor-indicators .lit::before {
+    animation: none;
+    opacity: 1;
+  }
+}
