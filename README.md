@@ -1,6 +1,6 @@
 # Sub Studio
 
-不用启动《潜渊症》，就能改潜艇、穿梭艇和站点。直接打开 `.sub`，也可以从单人或联机存档里提取蓝图。部件库会读取本机已启用的 Mod。
+不用等待私募甲鱼超燃卡加载了！通过Substudio直接就能改潜艇、穿梭艇和站点。直接打开 `.sub`，也可以从单人或联机存档里提取蓝图。部件库会读取本机已启用的 Mod。
 
 [**下载 Windows x64 版**](https://github.com/lym23312/Sub-Studio/releases/latest/download/SubStudio-win-x64.zip) · [使用说明](desktop/使用说明.txt)
 
