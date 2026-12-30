@@ -1,0 +1,73 @@
+# 无游戏测试子集 CI
+#
+# 这里只运行不需要正版《潜渊症》游戏资产的单元测试，作为核心纯逻辑的快速回归。
+# 完整测试还依赖游戏本体资产（版权原因无法在公共 runner 上获取）、Playwright
+# Chromium 和 PowerShell 7，因此不在本 workflow 中运行。
+#
+# 扩充子集的方法：本地把 BAROTRAUMA_DIR 指向一个不存在的路径后，逐个运行
+#   uv run python -m unittest tests.<模块名>
+# 确认没有失败/报错、且并非全部用例都被跳过的模块，再加到下面的 unittest 命令里。
+
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unittest:
+    # 必须使用 Windows runner：blueprint.py 导入时会执行 find_game()，其中使用
+    # winreg（Windows 注册表）；依赖中的 pywin32 也仅在 win32 上安装。
+    # Linux/macOS runner 无法导入被测代码。
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.13"
+
+      - name: 安装锁定依赖
+        run: uv sync --frozen --python 3.13
+
+      - name: 运行无游戏测试子集
+        env:
+          # 指向 runner 上不存在的目录，模拟“没有安装游戏”的环境：
+          # 依赖游戏资产的用例会被 skipUnless 自动跳过，其余用例照常运行。
+          # 注意：runner 上下文不能在 job 级 env 中使用，只能放在步骤里。
+          BAROTRAUMA_DIR: ${{ runner.temp }}\no-game
+        run: |
+          uv run python -m unittest `
+            tests.test_arrangement `
+            tests.test_auto_agent `
+            tests.test_auto_hulls `
+            tests.test_auto_waypoints `
+            tests.test_blueprint `
+            tests.test_blueprint_checks `
+            tests.test_catalog `
+            tests.test_circuit_layout `
+            tests.test_clipboard `
+            tests.test_coverage `
+            tests.test_crew_paths `
+            tests.test_edits `
+            tests.test_fabrication `
+            tests.test_harbor `
+            tests.test_machinery_hud `
+            tests.test_mod_loader `
+            tests.test_mod_session `
+            tests.test_preferences `
+            tests.test_projects `
+            tests.test_ranges `
+            tests.test_ship_settings `
+            tests.test_skinpack `
+            tests.test_snapping `
+            tests.test_stack `
+            tests.test_transform
