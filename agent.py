@@ -64,6 +64,9 @@ INSTRUCTIONS = (
     "用 transform 同时旋转或缩放整组选区，内部电线的节点和炮塔射界随选区变换。"
     "通过 search、inspect 定位对象，使用稳定的整数 ID 编辑。"
     "跨蓝图复制先用 copy_selection 冻结选区，切换到目标蓝图后，用新版本和原 clipboard.token 预演 paste。"
+    "常用的一组设备与内部接线可用 module 工具存入命名模块库，跨蓝图与重启复用：save 传 name、ids，"
+    "list 查看，get 看摘要，insert 插入当前蓝图（x、y 为目标中心，省略保留原位；默认预演，dryRun=false 提交并支持撤销），"
+    "delete 删除。模块不含外接线与自定义贴图。"
     "向容器补货先查 slot_capacity，再用 stock 新建一叠或 contain 移动已有物品。"
     "预览其他蓝图时先查 library，再将蓝图库中的 key 传给 snapshot，不会切换当前文档。"
     "添加部件前可以先查 prefabs，再将候选 key 传给 snapshot(mode='palette',keys=[...]) 查看实物。"
@@ -170,6 +173,15 @@ def schema():
             "copy": {"action": "copy", "ids": [240, 267], **stamp},
             "paste": {"op": "paste", "clipboard": "<copy.clipboard.token>", "x": 480, "y": -160},
             "placement": "整组选区的中心落在 x,y。省略两者保留原坐标。切换蓝图后使用目标蓝图的会话和版本。",
+        },
+        "modules": {
+            "guide": "把常用的一组设备与内部接线保存为命名模块，跨蓝图与重启复用。每个模块是本机用户目录下的一个 XML 文件"
+            "（可用环境变量 SUBSTUDIO_MODULES 覆盖目录）。外接线在保存时排除；模块暂不包含自定义贴图；插入只平移，不旋转。",
+            "save": {"action": "module_save", **stamp, "name": "水泵控制", "ids": [240, 267], "description": "按钮与水泵"},
+            "list": {"action": "module_list"},
+            "get": {"action": "module_get", "name": "水泵控制"},
+            "insert": {"action": "module_insert", **stamp, "name": "水泵控制", "x": 480, "y": -160, "dryRun": True},
+            "delete": {"action": "module_delete", "name": "水泵控制"},
         },
         "edit": {"action": "edit", **stamp, "dryRun": True, "label": "添加按键与水泵", "operations": batch},
         "generate": {
@@ -517,15 +529,20 @@ class Client:
             "mods",
             "scene",
             "snapshot",
+            "module_list",
+            "module_get",
         }
+        unstamped = {"module_delete"}
         if (
-            action not in readonly
+            (action not in readonly and action not in unstamped)
             or "operations" in data
             or (action == "settings" and "changes" in data)
             or (action == "save_options" and any(k in data for k in ("ship", "harbor", "description")))
         ):
             _stamp(data)
-        if action in ("edit", "generate", "save_options") and not isinstance(data.setdefault("dryRun", True), bool):
+        if action in ("edit", "generate", "save_options", "module_insert") and not isinstance(
+            data.setdefault("dryRun", True), bool
+        ):
             raise ValueError("dryRun 应为布尔值。使用 true 预演，false 提交。")
         if action == "snapshot" and data.get("mode") == "palette":
             keys = data.get("keys")
@@ -968,6 +985,45 @@ def mcp_server():
     )
     async def copy_selection(session: str, revision: int, ids: list[int]) -> dict[str, Any]:
         return await client.call(dict(action="copy", session=session, revision=revision, ids=ids))
+
+    @app.tool(
+        annotations=change,
+        description=(
+            "管理命名电路模块库，把常用的一组设备与内部接线保存为持久化模块，跨蓝图与重启复用。\n"
+            "save：传 name 与 ids（当前蓝图的实体 ID），把选区连同内部接线、属性、位置存为模块；description 可选。\n"
+            "保存不改变蓝图与版本；返回 module 元数据、externalWires（连接到选区外部、已被排除的电线数量）与 warnings。"
+            "重名会报错，请换名或先删除。\n"
+            "list：列出全部模块及摘要；get：读取单个模块的元数据与摘要（不含完整 XML）；delete：按 name 删除模块。\n"
+            "insert：把模块插入当前蓝图，复用 paste 引擎重映射 ID、重建内部接线并平移（不旋转）。x、y 为目标中心，"
+            "同时省略则保留保存时的原坐标；默认 dryRun=true 预演，dryRun=false 提交，可整体撤销，result.pasted 是主对象的新 ID。\n"
+            "list、get、delete 不需要文档；save、insert 需传当前 session 和 revision。模块不包含外接线与自定义贴图，"
+            "选区含自定义贴图时保存会给出警告；模块缺少已启用的部件时插入仍会提交，并由 scene 报告 prefab 问题。"
+        ),
+    )
+    async def module(
+        action: Literal["save", "list", "get", "insert", "delete"],
+        name: str | None = None,
+        ids: list[int] | None = None,
+        description: str | None = None,
+        x: float | None = None,
+        y: float | None = None,
+        dryRun: bool = True,
+        session: str | None = None,
+        revision: int | None = None,
+    ) -> dict[str, Any]:
+        request = dict(
+            action=f"module_{action}",
+            name=name,
+            ids=ids,
+            description=description,
+            x=x,
+            y=y,
+            session=session,
+            revision=revision,
+        )
+        if action == "insert":
+            request["dryRun"] = dryRun
+        return await client.call(_compact(request))
 
     @app.tool(
         annotations=change,

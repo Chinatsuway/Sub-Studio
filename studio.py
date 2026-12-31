@@ -18,6 +18,7 @@ from xml.etree import ElementTree as ET
 
 import edits
 import harbor
+import modules
 from blueprint import (
     Library,
     atomic_save,
@@ -90,6 +91,7 @@ class Studio:
         )
         preferences = self.library.projects / ".editor.json" if projects else self.checks_dir.parent / "editor.json"
         self.preferences = Preferences(preferences)
+        self.modules = modules.ModuleLibrary()
         self.index = self.pool.submit(self.library.refresh, self.catalog)
         self.revision = 0
         self.catalog_revision = 1
@@ -280,6 +282,47 @@ class Studio:
             self._open(None)
         return self.status()
 
+    def _module_save(self, args):
+        ids = args.get("ids")
+        if not isinstance(ids, list) or not ids:
+            raise ValueError("请提供要保存为模块的实体 ID 列表 ids。")
+        description = args.get("description", "")
+        if not isinstance(description, str):
+            raise ValueError("模块说明 description 应为字符串。")
+        clip = modules.capture(self.scene.root, self.catalog, ids)
+        skins = self.textures.capture(clip.entities)
+        info = self.modules.save(args.get("name"), clip, description=description, source=self.scene.name)
+        warnings = []
+        if clip.external_wires:
+            warnings.append(f"已排除 {len(clip.external_wires)} 根连接到模块外部的电线，仅保存内部接线。")
+        if skins:
+            warnings.append("选区包含自定义贴图，模块暂不包含自定义贴图，插入后相关部件将使用默认外观。")
+        return dict(module=info, externalWires=len(clip.external_wires), warnings=warnings)
+
+    def _module_insert(self, args):
+        if not isinstance(args.get("dryRun", True), bool):
+            raise ValueError("dryRun 仅接受 true 或 false。")
+        module = self.modules.load(args.get("name"))
+        if ("x" in args) != ("y" in args):
+            raise ValueError("请同时指定 x 和 y，或都省略以使用保存时的原位坐标。")
+        operation = dict(op="paste")
+        if "x" in args:
+            operation.update(x=args["x"], y=args["y"])
+        label = args.get("label")
+        if label is not None and not isinstance(label, str):
+            raise ValueError("label 应为字符串。")
+        request = dict(args, operations=[operation], label=label or f"插入模块 {module.name}")
+        result, scene, _ = self._edit(request, args.get("dryRun") is False, clipboard=module.clipboard())
+        return dict(
+            self.status(),
+            result=result,
+            affected=[
+                summary(scene.entities[i])
+                for i in result["created"] + result["changed"]
+                if i in scene.entities
+            ][:100],
+        )
+
     def _capture(self, label, rename, name_only):
         return Entry(
             zlib.compress(ET.tostring(self.root, encoding="utf-8"), 1),
@@ -312,7 +355,7 @@ class Studio:
         )
         return self.status()
 
-    def _edit(self, args, commit):
+    def _edit(self, args, commit, *, clipboard=None):
         operations = args.get("operations")
         if (
             not isinstance(operations, list)
@@ -322,13 +365,16 @@ class Studio:
             raise ValueError("operations 必须是非空的操作数组。")
         catalog, textures = self.catalog, self.textures
         pastes = [op for op in operations if op["op"] == "paste"]
-        clip = self.clipboard if pastes else None
-        if pastes:
-            if not clip:
-                raise ValueError("请先复制蓝图对象。")
-            if any("clipboard" in op and op["clipboard"] != clip.info["token"] for op in pastes):
-                raise Conflict("剪贴板已更新，请核对复制内容后重新粘贴。")
-            catalog, textures = self.textures.with_imports(self.catalog, clip.skins)
+        if clipboard is not None:
+            clip = Selection(clipboard, {}, {}) if pastes else None
+        else:
+            clip = self.clipboard if pastes else None
+            if pastes:
+                if not clip:
+                    raise ValueError("请先复制蓝图对象。")
+                if any("clipboard" in op and op["clipboard"] != clip.info["token"] for op in pastes):
+                    raise Conflict("剪贴板已更新，请核对复制内容后重新粘贴。")
+                catalog, textures = self.textures.with_imports(self.catalog, clip.skins)
         root = copy.deepcopy(self.root)
         target = self._scope(root, self.scope)
         prior_packages = target.get("requiredcontentpackages", "")
@@ -875,6 +921,13 @@ class Studio:
                 and match(args.get("q", ""), d["name"], d["display"], d["file"], d["package"])
             ]
             return dict(context, **page(rows, args), warnings=self.library.warnings)
+        if action == "module_list":
+            modules_list, warnings = self.modules.scan()
+            return dict(context, modules=modules_list, warnings=warnings)
+        if action == "module_get":
+            return dict(context, module=self.modules.get(args.get("name")))
+        if action == "module_delete":
+            return dict(context, deleted=self.modules.delete(args.get("name")))
         if action == "focus":
             self._guard(args)
             self._require_document()
@@ -931,6 +984,10 @@ class Studio:
         if action == "apply_mods":
             return self._reload(args)
         self._require_document()
+        if action == "module_save":
+            return dict(self.status(), **self._module_save(args))
+        if action == "module_insert":
+            return self._module_insert(args)
         if action == "mark_issue":
             return self._mark_issue(args)
         if action == "copy":
