@@ -79,12 +79,22 @@ export function field(key, value, e, component, index, prefab) {
   const raw = String(value),
     safe = esc(raw)
   const isText = textFields.has(lower) || /^(msg\d*|color\d+)$/.test(lower)
+  const isColor = /color\d*$|^ambientlight$|tint$/i.test(key) && !isText
   const attr = `${data} aria-label="${esc(label)}"`
   const config =
     lower === 'range' && component?.toLowerCase() === 'lightcomponent' ? [10, 0, 4096] : limits(key, e, prefab)
   let input,
     vector = false
-  if (!isText && /^(true|false)$/i.test(raw)) {
+  if (isColor) {
+    const picker = rgb.test(raw)
+      ? `<input type="color" value="#${raw
+          .split(',')
+          .slice(0, 3)
+          .map((c) => clamp(+c, 0, 255).toString(16).padStart(2, '0'))
+          .join('')}" data-tint aria-label="选择${esc(label)}">`
+      : ''
+    input = `${picker}<input type="text" ${attr} value="${safe}" placeholder="R,G,B 或 R,G,B,A">`
+  } else if (!isText && /^(true|false)$/i.test(raw)) {
     input = `<input type="checkbox" ${attr} ${raw.toLowerCase() === 'true' ? 'checked' : ''}>`
   } else if (
     pairNames.test(key) &&
@@ -99,13 +109,6 @@ export function field(key, value, e, component, index, prefab) {
         return `<div class="coordinate"><b>${axis}</b>${stepper(label + ' ' + axis, config || [1])}<input type="number" step="any" ${data} data-axis="${i}" aria-label="${esc(label + ' ' + axis)}" value="${esc(n.trim())}"></div>`
       })
       .join('')
-  } else if (/color\d*$|^ambientlight$/i.test(key) && rgb.test(raw)) {
-    const hex = raw
-      .split(',')
-      .slice(0, 3)
-      .map((c) => clamp(+c, 0, 255).toString(16).padStart(2, '0'))
-      .join('')
-    input = `<input type="color" value="#${hex}" data-tint aria-label="选择${esc(label)}"><input type="text" ${attr} value="${safe}">`
   } else if (!isText && decimal.test(raw)) {
     const spec = config || [Number.isInteger(+raw) ? 1 : 0.1]
     input = stepper(label, spec) + `<input type="number" step="any" ${attr} value="${safe}">`

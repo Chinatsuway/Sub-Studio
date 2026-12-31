@@ -832,6 +832,51 @@ class EditorTests(unittest.TestCase):
         self.assertEqual(settings["timeStepsToBuild"], 3)
         self.assertEqual(settings["materials"], [dict(item="steel", amount=4)])
 
+    def test_invalid_properties_restore_without_losing_dialog_edits(self):
+        p = self.page
+        original = self.state()["revision"]
+        p.locator("#doc-title").click()
+        description = p.locator('[data-meta="description"]')
+        description.fill("保留这次修改")
+        p.locator("#modal details summary").click()
+        cargo = p.locator('[data-meta="cargocapacity" i]')
+        previous = cargo.input_value()
+        for submit in ("blur", "Enter", "click"):
+            cargo.fill("104; ; ; ;")
+            if submit == "blur":
+                cargo.blur()
+            elif submit == "Enter":
+                cargo.press("Enter")
+            else:
+                p.locator("#confirm").click()
+            self.assertIn("货物容量", p.locator(".dialog-error").inner_text())
+            self.assertEqual(cargo.input_value(), previous)
+            self.assertEqual(description.input_value(), "保留这次修改")
+            self.assertEqual(self.state()["revision"], original)
+        with self.edit():
+            cargo.fill("104")
+            cargo.press("Enter")
+        p.locator("#modal").wait_for(state="hidden")
+        meta = self.call("scene")["meta"]
+        self.assertEqual((meta["cargocapacity"], meta["description"]), ("104", "保留这次修改"))
+        for target, submit in ((240, "blur"), (1, "Enter")):
+            self.call("focus", ids=[target], mode="design")
+            tint = p.locator('[data-field="SpriteColor" i]')
+            previous = tint.input_value()
+            tint.fill("255,255,; ;255,255")
+            if submit == "blur":
+                tint.blur()
+            else:
+                tint.press("Enter")
+            p.wait_for_function("v => document.querySelector('[data-field=SpriteColor i]')?.value === v", arg=previous)
+            self.assertIn("贴图颜色", p.locator("#toast.error").inner_text())
+            self.assertTrue(tint.locator("../input[@data-tint]").is_visible())
+            with self.edit():
+                tint.fill("0,64,255,128")
+                tint.press("Enter")
+            self.assertEqual(self.inspect(target)["attrs"]["SpriteColor"], "0,64,255,128")
+        self.assertEqual(self.state()["revision"], original + 3)
+
     def test_numeric_edit_survives_tab_and_save_shortcut(self):
         p = self.page
         (item,) = self.add_entities(dict(op="add", identifier="junctionbox", x=20, y=880))

@@ -214,6 +214,15 @@ class AgentTests(unittest.TestCase):
             self.assertEqual(preview["lightTime"], 0.25)
             self.assertEqual(stamp(await call("overview")), stamp(initial))
             before = await call("document", action="open", key=source["key"], **stamp(initial))
+            for op, message in (
+                (dict(op="meta", attrs={"cargoCapacity": "104; ; ; ;"}), "货物容量"),
+                (dict(op="set", id=240, attrs={"SpriteColor": "255,255,; ;255,255"}), "贴图颜色"),
+            ):
+                for dry_run in (True, False):
+                    response = await mcp.call_tool("edit", dict(**stamp(before), operations=[op], dryRun=dry_run))
+                    self.assertTrue(response.isError)
+                    self.assertIn(message, response.content[-1].text)
+                    self.assertEqual(stamp(before), stamp(await call("overview", section="status")))
             settings = await call("save_options")
             self.assertGreaterEqual(settings["ship"]["minPrice"], 1000)
             proposal = await call("save_options", ship={"price": 98765}, **stamp(before))

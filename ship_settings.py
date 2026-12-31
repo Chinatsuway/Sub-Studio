@@ -3,19 +3,13 @@ from ctypes import c_float
 
 from blueprint import kind_of
 from catalog import _csv, _number, _yes
-from edits import _children, _get, _integer, _set
+from edits import _SHIP_LIMITS, _children, _get, _integer, _set
 from mod_loader import _fields
 
 
 _CLASSES = ("Undefined", "Scout", "Attack", "Transport", "Shuttle")
 _EXPERIENCE = ("CrewExperienceLow", "CrewExperienceMid", "CrewExperienceHigh")
 _LEGACY = dict(zip(("beginner", "intermediate", "experienced"), _EXPERIENCE))
-_LIMITS = {
-    "tier": ("级别", 1, 3),
-    "recommendedcrewsizemin": ("最少船员", 1, 128),
-    "recommendedcrewsizemax": ("最多船员", 1, 128),
-    "minreputationtobuy": ("最低声望", 0, 100),
-}
 
 
 def _item_price(definition):
@@ -119,8 +113,8 @@ def apply_ship_settings(root, catalog, values):
     updates = {}
     original_tags = tags = _tags(root)
     for key, value in values.items():
-        if key == "price" or key in _LIMITS:
-            label, low, high = ("售价", _base_price(root, catalog), 999999) if key == "price" else _LIMITS[key]
+        if key == "price" or key in _SHIP_LIMITS:
+            label, low, high = ("售价", _base_price(root, catalog), 999999) if key == "price" else _SHIP_LIMITS[key]
             value = _integer(value, label)
             if not low <= value <= high:
                 raise ValueError(f"{label}应在 {low} 至 {high} 之间")

@@ -125,7 +125,6 @@ function notifyError(err) {
 }
 async function run(fn) {
   try {
-    $('.dialog-error')?.remove()
     return await fn()
   } catch (err) {
     notifyError(err)
@@ -992,6 +991,7 @@ function events() {
       }
     })
   )
+  $('#modal').addEventListener('input', () => $('.dialog-error')?.remove())
   $('#modal').addEventListener('keydown', (ev) => {
     if (ev.key === 'Escape' && !ev.isComposing && ev.target.matches('input[type="search"]')) {
       ev.preventDefault()

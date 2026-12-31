@@ -245,6 +245,46 @@ class ProjectTests(unittest.TestCase):
             self.assertEqual(self.call("scene")["meta"]["dimensions"], f"{size},80")
             self.assertEqual(decode(path.read_bytes()).get("dimensions"), f"{size},80")
 
+    def test_invalid_property_batch_preserves_history_and_document(self):
+        self.call("save")
+        self.call("library")
+        self.call("edit", operations=[dict(op="meta", attrs={"price": 2500})], dryRun=False)
+        before = self.call("undo")
+        ops = [dict(op="meta", attrs={"name": "未提交"}), dict(op="meta", attrs={"cargoCapacity": "104; ; ; ;"})]
+        for action, params in (("scene", {}), ("edit", {"dryRun": True}), ("edit", {"dryRun": False})):
+            with self.subTest(action=action, params=params), self.assertRaisesRegex(ValueError, "货物容量"):
+                self.call(action, operations=ops, **params)
+            self.assertEqual(self.call("status"), before)
+        self.call("redo")
+        self.assertEqual(self.call("scene")["meta"]["price"], "2500")
+
+    def test_repair_import_before_saving_main_and_linked_ship(self):
+        root = new_design("主艇", "Player", "1.0", "Vanilla")
+        root.set("cargocapacity", "104; ; ; ;")
+        child = ET.SubElement(root, "LinkedSubmarine", name="附艇", dimensions="0,0")
+        ET.SubElement(child, "Structure", ID="7", identifier="wall", rect="0,0,32,32",
+                      SpriteColor="255,255,; ;255,255", ModText="1;2")
+        self.call("import", data=base64.b64encode(encode(root)).decode(), discard=True)
+        with self.assertRaisesRegex(ValueError, "主艇.*货物容量"):
+            self.call("save")
+        self.call("edit", operations=[dict(op="meta", attrs={"CargoCapacity": 104})], dryRun=False)
+        for action, params in (("save", {}), ("publish", {}), ("export", {}), ("export", {"pack": True})):
+            with self.subTest(action=action), self.assertRaisesRegex(ValueError, "附艇.*#7.*贴图颜色"):
+                self.call(action, **params)
+        self.assertFalse(list(self.home.rglob("*.sub")))
+        self.call("scope", scope=0)
+        with self.assertRaisesRegex(ValueError, "货物容量"):
+            self.call("edit", operations=[dict(op="meta", attrs={"cargocapacity": "1.5"})], dryRun=False)
+        self.call("edit", operations=[dict(op="set", id=7, attrs={"spritecolor": [0, 64, 255, 128]})], dryRun=False)
+        self.call("scope", scope=-1)
+        for data in (self.call("export"), Path(self.call("save")["path"]).read_bytes(),
+                     Path(self.call("publish")["path"]).read_bytes()):
+            saved = decode(data)
+            self.assertEqual(saved.get("cargocapacity"), "104")
+            wall = saved.find("LinkedSubmarine/Structure")
+            self.assertEqual(wall.get("SpriteColor"), "0,64,255,128")
+            self.assertEqual(wall.get("ModText"), "1;2")
+
     def test_generation_in_empty_linked_sub_leaves_main_packages_unchanged(self):
         root = new_design("主艇", "Player", "1.0", "Vanilla")
         ET.SubElement(root, "LinkedSubmarine", name="附艇", dimensions="0,0", requiredcontentpackages="Vanilla, Extra")

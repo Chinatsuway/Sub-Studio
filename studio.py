@@ -463,6 +463,7 @@ class Studio:
 
     def _export(self, args):
         root, purchase, changed, directions = self._configured(args)
+        edits._validate_properties(root)
         preview = args.get("preview")
         if not preview and self.identity == self.saved:
             preview = self.base_preview

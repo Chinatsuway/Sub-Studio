@@ -997,7 +997,7 @@ async function propertyChange(node) {
   } else if (field) {
     if (node.type === 'number' && (!node.value || !Number.isFinite(+node.value))) {
       renderRight(true)
-      throw Error('请输入有效数字')
+      throw Error(`${propertyName(field, component || e.kind)}需要有效数字`)
     }
     const val =
       node.dataset.axis === undefined

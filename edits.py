@@ -6,6 +6,8 @@ from itertools import groupby
 from math import cos, dist, floor, isfinite, radians, sin
 from xml.etree import ElementTree as ET
 
+from PIL import ImageColor
+
 from blueprint import validate_name
 from catalog import _vector, item_lights
 
@@ -884,6 +886,171 @@ def _changes_prefab_value(element, definition, field, value):
     return not _equal_value(field, value, _get(element, field, default))
 
 
+_SHIP_LIMITS = {
+    "tier": ("级别", 1, 3),
+    "recommendedcrewsizemin": ("最少船员", 1, 128),
+    "recommendedcrewsizemax": ("最多船员", 1, 128),
+    "minreputationtobuy": ("最低声望", 0, 100),
+}
+_META_INTEGERS = {
+    **_SHIP_LIMITS,
+    "cargocapacity": ("货物容量", -2147483648, 2147483647),
+    "price": ("售价", 0, 999999),
+    "maxcount": ("数量上限", -2147483648, 2147483647),
+    "reward": ("报酬", -2147483648, 2147483647),
+}
+_COLOR_FIELDS = {
+    "item": {"spritecolor", "inventoryiconcolor", "containercolor"},
+    "structure": {"spritecolor"},
+    "hull": {"ambientlight"},
+    "lightcomponent": {"lightcolor"},
+    "itemlabel": {"textcolor"},
+    "terminal": {"textcolor"},
+    "turret": {"hudtint"},
+    "electricaldischarger": {"electricitycolor1", "electricitycolor2", "sparkparticlecolormultiplier"},
+    "growable": {
+        "flowertint", "leaftint", "vinetint", "deadtint", "toodrycolor", "overwateredcolor",
+        "underfertilizedcolor", "overfertilizedcolor",
+    },
+}
+# MonoGame uses the CSS names with Gray, not Grey, plus three framework-specific colors.
+_COLOR_NAMES = {name for name in ImageColor.colormap if "grey" not in name and name != "rebeccapurple"}
+_COLOR_NAMES.update(("transparent", "transparentblack", "monogameorange"))
+_DECIMAL = re.compile(r"[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+
+
+def _valid_color(value):
+    if isinstance(value, str):
+        if "," not in value:
+            return value.lower() in _COLOR_NAMES or bool(re.fullmatch(r"#[0-9a-fA-F]{1,8}", value))
+        value = value.split(",")
+    if not isinstance(value, list) or len(value) not in (3, 4):
+        return False
+    parts = [str(v).strip() for v in value]
+    if not all(_DECIMAL.fullmatch(v) for v in parts):
+        return False
+    channels = [float(v) for v in parts]
+    return all(0 <= n <= 1 for n in channels) or all(0 <= n <= 255 and n.is_integer() for n in channels)
+
+
+def _numeric_fields():
+    # Restrict component rules to the owners in the game schema, not matching names on mod fields.
+    integers = set("""
+        aimaxactiveprojectiles amounttofabricate channel flowerquantity maximumamount maximumamountinarea
+        maximumvines maxoutputlength maxvaluelength minimumplantersize qualitylevel selectedconnection
+        shotsperburst vinetilesize
+    """.split())
+    numbers = set("""
+        availablefuel barrelrotation baseflowerscale basehealth baseleafscale blinkfrequency cameraaimoffset
+        charge childarcvariance childarcvarianceacrossstructures clampmax clampmin closingspeed
+        correctturbineoutput crewarearadius currentwater currpowerconsumption deconstructionspeed delay
+        delaybetweenbursts deteriorationspeed dischargeduration dockingassistthreshold drynessdamage
+        dualwieldaccuracypenalty dualwieldreloadtimepenaltymultiplier efficiency equiprotationdegrees
+        equiprotationduration exponent fabricationspeed fertilizer fertilizerusedpervine firedelay fireprobability
+        firevulnerability fissionrate fixdurationhighskill fixdurationlowskill flicker flickerspeed flowpercentage
+        force frequency fuelconsumptionrate growthinterval health healthpervine height infoareawidth launchimpulse
+        leafprobability lightspritescale load mainarcvariance maxchargetime maxdeteriorationdelay maxflow
+        maxflowerrotation maxflowerscale maxforce maximumamountrangepadding maxleafrotation maxleafscale
+        maxoutput maxpower maxrechargespeed maxstressdeteriorationmultiplier maxvelocity meltdowndelay
+        minchatmessageinterval mindeteriorationcondition mindeteriorationdelay minflowerrotation minflowerscale
+        minimumvelocity minleafrotation minleafscale minsabotagecondition minvoltage modulus mutationprobability
+        neutralballastlevel notenoughlightdamage notenoughlightthreshold openingspeed optimalhealthrecovery
+        overfertilizeddamage overfertilizedthreshold overloadvoltage overwaterdamage overwaterthreshold
+        oxygenpervine penetration pickingtime plantlight powerconsumption productinterval productspawnchance
+        pulseamount pulsefrequency radius randomaimamount randomaimmaxtime randomaimmintime range
+        rangemultiplierinwalls rangex rangey raycastrange rechargespeed rechargewarningindicatorhigh
+        rechargewarningindicatorlow recoildistance recoiltime reload repairthreshold requiredvinepercentageforproducts
+        retractiondelay retractiondurationmultiplier rotationspeedhighskill rotationspeedlowskill
+        sabotagedeteriorationduration salinity salinityeffect saltabsorption scrollspeed seedspawnchance
+        skillrequirementmultiplier sparkparticleinterval sparkparticlelifetime spawnarearadius spinningbarreldistance
+        spread springdampinghighskill springdampinglowskill springstiffnesshighskill springstiffnesslowskill
+        spritedepthwhendropped stressdeteriorationdecreasespeed stressdeteriorationincreasespeed
+        stressdeteriorationthreshold stuck targetfissionrate targetturbineoutput targetwaterlevel temperature
+        textscale timeframe togglecooldown toodrythreshold toomuchlightdamage toomuchlightthreshold turbineoutput
+        underfertilizeddamage underfertilizedthreshold updateinterval vinescale voltage waterusedpervine
+        weapondamagemodifier width
+    """.split())
+    fields = {}
+    for kind, prefab in _PREFAB_FIELDS.items():
+        keys = prefab.union(k.lower() for k in _EDITABLE.get(kind, ()))
+        keys.update(_COMPONENT_EXTRAS.get(kind, "").lower().split())
+        fields[kind] = dict.fromkeys(keys & numbers, float) | dict.fromkeys(keys & integers, int)
+    fields["itemcontainer"].update(capacity=int, extrastacksize=int)
+    fields["powercontainer"]["capacity"] = float
+    fields["item"] = dict.fromkeys(
+        "condition impacttolerance impactdamage impactdamageprobability offsetonselectedmultiplier "
+        "healthmultiplier maxrepairconditionmultiplier".split(), float
+    )
+    fields["item"]["prostheticswappableindex"] = int
+    fields["structure"] = {"maxhealth": float, "crushdepth": float}
+    fields["hull"] = {"water": float, "oxygen": float}
+    fields["section"] = {"damage": float}
+    return fields
+
+
+_NUMERIC_FIELDS = _numeric_fields()
+
+
+def _validate_property(kind, key, value):
+    field = key.lower()
+    if kind in ("submarine", "linkedsubmarine"):
+        if field not in _META_INTEGERS:
+            return
+        label, low, high = _META_INTEGERS[field]
+        number_type = int
+    elif field in _COLOR_FIELDS.get(kind, ()):
+        if not _valid_color(value):
+            label = "贴图颜色" if field == "spritecolor" else key
+            raise ValueError(f"{label} 需要 RGB 或 RGBA（0–255 整数或 0–1 小数）、十六进制颜色或颜色名")
+        return
+    else:
+        fields = _NUMERIC_FIELDS.get(kind)
+        if not fields or field not in fields:
+            return
+        number_type = fields[field]
+        label, low, high = key, -2147483648, 2147483647
+        if field == "qualitylevel":
+            low, high = 0, 3
+        elif field == "shotsperburst":
+            low, high = 1, 100
+        elif field in ("maximumamount", "maximumamountinarea"):
+            low = 0
+    if number_type is int:
+        if isinstance(value, str) and not re.fullmatch(r"[+-]?[0-9]+", value.strip()):
+            raise ValueError(f"{label} 需要整数")
+        if not low <= _integer(value, label) <= high:
+            raise ValueError(f"{label} 应在 {low} 至 {high} 之间")
+    else:
+        if isinstance(value, str) and not _DECIMAL.fullmatch(value.strip()):
+            raise ValueError(f"{label} 需要有效数字")
+        if abs(_number(value, label)) > 3.4028235e38:
+            raise ValueError(f"{label} 超出游戏浮点数范围")
+
+
+def _validate_properties(root):
+    # Imported documents must remain openable while the user repairs invalid attributes.
+    def check(node, entity):
+        if not isinstance(node.tag, str):
+            return
+        kind = node.tag.lower()
+        try:
+            for key, value in node.attrib.items():
+                _validate_property(kind, key, value)
+        except ValueError as exc:
+            owner = f" #{_get(entity, 'ID')} {node.tag}" if entity is not root else ""
+            raise ValueError(f"请先修正「{root.get('name', '')}」{owner} 的属性：{exc}") from None
+
+    check(root, root)
+    for entity in root:
+        if entity.tag == "LinkedSubmarine":
+            _validate_properties(entity)
+        elif entity.tag in _ENTITY_FIELDS:
+            check(entity, entity)
+            if entity.tag in ("Item", "Structure"):
+                for component in entity:
+                    check(component, entity)
+
+
 def _attrs(element, values, *, meta=False, definition=None):
     if not isinstance(values, dict):
         raise ValueError("attrs 应为属性名和值组成的对象")
@@ -903,6 +1070,7 @@ def _attrs(element, values, *, meta=False, definition=None):
             or (element.tag.lower() == "controller" and field == "permanentsaveid")
         ):
             raise ValueError(f"{key} 为标识或引用字段，请使用对应的编辑操作")
+        _validate_property(element.tag.lower(), key, value)
         if isinstance(value, bool):
             value = str(value).lower()
         elif isinstance(value, list):

@@ -438,6 +438,18 @@ const metaKeys = {
 }
 export function properties() {
   const meta = app.scene.meta
+  const integers = app.catalog.metadataIntegers
+  function validate(input) {
+    const key = input.dataset.meta
+    if (!Object.hasOwn(integers, key.toLowerCase()) || input.value === meta[key]) return
+    const [label, min, max] = integers[key.toLowerCase()]
+    const text = input.value.trim()
+    if (/^[+-]?[0-9]+$/.test(text) && Number(text) >= min && Number(text) <= max) return
+    input.value = meta[key]
+    // The error row reduces the scrollable area when it appears.
+    requestAnimationFrame(() => input.scrollIntoView({ block: 'center' }))
+    throw Error(`${label}需要 ${min} 至 ${max} 之间的整数`)
+  }
   function entry(k) {
     const v = meta[k] || '',
       attr = 'data-meta="' + esc(k) + '"'
@@ -461,7 +473,7 @@ export function properties() {
         ? `<textarea ${attr} rows="${k === 'description' ? 4 : 2}">${esc(v)}</textarea>`
         : values
           ? `<select ${attr}>${pickOptions(values, v)}</select>`
-          : `<input ${attr} value="${esc(v)}" ${k === 'name' ? 'maxlength="30"' : ''}>`
+          : `<input ${attr} value="${esc(v)}" ${k === 'name' ? 'maxlength="30"' : Object.hasOwn(integers, k.toLowerCase()) ? 'inputmode="numeric" required' : ''}>`
     const label = metaKeys[k] || propertyName(k, 'Submarine')
     return `<label class="field" ${helpFor(k, 'Submarine')}><span>${esc(label)}</span>${el}</label>`
   }
@@ -501,12 +513,21 @@ export function properties() {
     cancel + ok('应用修改'),
     'medium'
   )
+  const fields = $$('[data-meta]')
+  for (const input of fields) {
+    if (!input.required) continue
+    input.onblur = (ev) => {
+      if (ev.relatedTarget !== $('#confirm') && $('#modal').open) app.run(() => validate(input))
+    }
+  }
   on('#confirm', async () => {
-    const attrs = Object.fromEntries(
-      $$('[data-meta]')
-        .filter((el) => el.value !== (meta[el.dataset.meta] || ''))
-        .map((el) => [el.dataset.meta, el.value])
-    )
+    const attrs = {}
+    for (const input of fields) {
+      const key = input.dataset.meta
+      if (input.value === (meta[key] || '')) continue
+      validate(input)
+      attrs[key] = input.value
+    }
     if (Object.keys(attrs).length) await app.edit([{ op: 'meta', attrs }], '修改蓝图属性')
     close()
   })

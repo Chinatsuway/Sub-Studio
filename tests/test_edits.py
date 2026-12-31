@@ -359,6 +359,48 @@ class EditTests(unittest.TestCase):
         self.assertEqual(child.attrib, {"originalmyport": "1"})
         self.assertEqual(child[0].attrib, {"ID": "1", "linked": "2"})
 
+    def test_integer_metadata_and_tint_formats(self):
+        self.edit(dict(op="add", identifier="control"))
+        for bad in ("104; ; ; ;", "", " ", "1.5", 0.5, True, [8], 2147483648, -2147483649, "1_000", "NaN"):
+            with self.subTest(cargo=bad), self.assertRaisesRegex(ValueError, "货物容量"):
+                self.edit(dict(op="meta", attrs={"CargoCapacity": bad}))
+        for field, value in (("tier", 4), ("price", "free"), ("recommendedcrewsizemin", 0)):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                self.edit(dict(op="meta", attrs={field: value}))
+        for bad in (
+            "255,255,; ;255,255", "", "255,255", "0,,0", "1,2,3,", "1,2,3,4,5",
+            "1.5,2,3", "256,0,0", "0,0,-1", "0,0,NaN", "#gghh00", "invalid", [1, True, 3],
+        ):
+            with self.subTest(color=bad), self.assertRaisesRegex(ValueError, "贴图颜色"):
+                self.edit(dict(op="set", id=1, attrs={"sPRITEcOLOR": bad}))
+        for valid in ("0, 255, 0", "255,0,0,0", "1.0,0.5,0.0,1.0", "#123456", "#11223344", "Red"):
+            with self.subTest(color=valid):
+                self.edit(dict(op="set", id=1, attrs={"spritecolor": valid}))
+                self.assertEqual(self.entity(1).get("SpriteColor"), valid)
+        with self.assertRaisesRegex(ValueError, "贴图颜色"):
+            self.edit(dict(op="add", identifier="pump", attrs={"SpriteColor": [0, 0, 256]}))
+
+    def test_property_type_depends_on_owner(self):
+        self.edit(dict(op="add", identifier="control"))
+        item = self.entity(1)
+        container = ET.SubElement(item, "ItemContainer", Capacity="5")
+        battery = ET.SubElement(item, "PowerContainer", Capacity="5")
+        mod = ET.SubElement(item, "CustomDevice", Capacity="5", LightColor="default")
+        for component, attrs in (
+            ("ItemContainer", {"Capacity": "1.5"}),
+            ("PowerContainer", {"Capacity": "inf"}),
+            ("LightComponent", {"LightColor": "1;2;3"}),
+        ):
+            with self.subTest(component=component), self.assertRaises(ValueError):
+                self.edit(dict(op="set", id=1, component=component, attrs=attrs))
+        self.edit(
+            dict(op="set", id=1, component="PowerContainer", attrs={"Capacity": "1.5"}),
+            dict(op="set", id=1, component="CustomDevice", attrs={"Capacity": "5;6", "LightColor": "auto"}),
+        )
+        self.assertEqual(container.get("Capacity"), "5")
+        self.assertEqual(battery.get("Capacity"), "1.5")
+        self.assertEqual(mod.attrib, {"Capacity": "5;6", "LightColor": "auto"})
+
     def test_existing_structure_section_and_meta(self):
         wall = ET.SubElement(self.root, "Structure", ID="17", rect="-64,0,128,32", identifier="wall")
         section = ET.SubElement(wall, "section", i="0", damage="40")
