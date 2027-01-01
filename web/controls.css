@@ -1,3 +1,14 @@
+.rotation-field [data-action] {
+  font-size: 12px;
+  height: 32px;
+  padding: 0;
+  border: var(--line);
+  background: var(--field);
+}
+.rotation-field button[data-action][aria-pressed='true'] {
+  color: var(--accent-ink);
+  background: var(--accent);
+}
 .arc-properties {
   display: grid;
   gap: 8px;

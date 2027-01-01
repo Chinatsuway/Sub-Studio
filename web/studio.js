@@ -788,14 +788,19 @@ async function action(a, el) {
     })
   }
   if (a === 'select' || a === 'link') return tool(a)
-  if (a === 'transform-rotation' || a === 'transform-scale') {
+  const rotationMode = a === 'rotation-absolute' || a === 'rotation-relative'
+  if (rotationMode || a === 'transform-rotation' || a === 'transform-scale') {
     const pivot = pivotOf(view, ids)
     if (!pivot || app.busy) return
+    if (a !== 'transform-scale' && ids.length === 1 && view.prefabs[e.key]?.allowRotation === false)
+      return toast('此部件不支持旋转')
     if (app.toolName !== 'select' || app.device) tool('select')
     if (view.mode === 'clean') mode('design')
     app.resetDrag()
     const key = a.slice('transform-'.length)
-    const opts = { ...view.transform, [key]: !view.transform?.[key] }
+    const opts = rotationMode
+      ? { ...view.transform, rotation: true, relative: a === 'rotation-relative' }
+      : { ...view.transform, [key]: !view.transform?.[key] }
     view.transform = opts.rotation || opts.scale ? opts : null
     const [x, y] = view.screen(...pivot)
     if (view.transform && (x < 32 || y < 32 || x > view.w - 32 || y > view.h - 72)) {
@@ -858,9 +863,7 @@ async function action(a, el) {
   if (a.startsWith('align-')) return app.arrange(a.slice(6))
   if (e && (a === 'rotateL' || a === 'rotateR')) {
     const rotation = a === 'rotateL' ? -15 : 15
-    if (e.turret) return edit([{ op: 'transform', ids, rotation }], '旋转炮塔')
-    const current = Number(e.attrs.Rotation ?? e.attrs.rotation ?? 0)
-    return edit([{ op: 'set', id: e.id, attrs: { Rotation: (current + rotation + 360) % 360 } }], '旋转对象')
+    return edit([{ op: 'transform', ids, rotation }], '旋转对象')
   }
   if (e && (a === 'flipX' || a === 'flipY')) {
     const key = a === 'flipX' ? 'FlippedX' : 'FlippedY'

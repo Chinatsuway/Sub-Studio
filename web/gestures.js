@@ -3,13 +3,13 @@ import { unpack } from './inventory.js'
 import { dropFile } from './import-files.js'
 import { $, toast } from './ui.js'
 import { between, bounds, center, inside, intersects } from './view.js'
-import { clamp } from './math.js'
+import { clamp, rotate } from './math.js'
 import { line, scaleOf, storedRect } from './art.js'
 import { installNavigation } from './navigation.js'
 import { closeDevice, deviceTarget, openDevice, canOpenDevice, openDevicePair } from './devices.js'
 import { objectMenu, panelMenus, wirePoint } from './context.js'
 import { adjustArc, angleAt } from './turret.js'
-import { syncArcControls, syncRangeControls } from './panels.js'
+import { syncArcControls, syncRangeControls, syncRotation } from './panels.js'
 import { adjustRange } from './ranges.js'
 import { adjustSelection, moveTargets, previewSelection } from './transform.js'
 import { createSnapper, drawSnapGuides, installSnapping, selectionGuides } from './snapping.js'
@@ -158,12 +158,13 @@ export function gestures(app) {
     const e = view.byId[d.id],
       p = app.catalog.prefabs[e.key]
     let [x, y, w, h] = e.rect
+    const [i, j] = d.dir
+    const [px, py] = pworld(ev)
+    const [dx, dy] = rotate(px - d.world0[0], py - d.world0[1], d.frame.angle)
     if (d.scale) {
-      const [i, j] = d.dir,
-        [px, py] = pworld(ev)
-      const u = (i ? 1 : -1) * w,
-        v = (j ? -1 : 1) * h
-      const ratio = 1 + ((px - d.world0[0]) * u + (py - d.world0[1]) * v) / (w * w + h * h)
+      const u = (i ? 1 : -1) * d.frame.width
+      const v = (j ? -1 : 1) * d.frame.height
+      const ratio = 1 + (dx * u + dy * v) / (u * u + v * v)
       const initial = scaleOf(e, p)
       const scale = +clamp(
         initial * ratio,
@@ -182,8 +183,7 @@ export function gestures(app) {
       d.nextScale = scale
       return [i ? x : x + w - sw, j ? y : y - h + sh, sw, sh]
     }
-    const [a, b] = snap(pworld(ev), ev),
-      [i, j] = d.dir
+    const [a, b] = snap([x + i * w + dx, y - j * h + dy], ev)
     if (i !== 0.5 && (!p || p.resizeX)) {
       if (i) w = Math.max(1, a - x)
       else {
@@ -201,6 +201,10 @@ export function gestures(app) {
       }
     }
     return [x, y, w, h]
+  }
+  function resizeAnchor(frame, [i, j]) {
+    const [dx, dy] = rotate((0.5 - i) * frame.width, (0.5 - j) * frame.height, frame.angle)
+    return [frame.cx + dx, frame.cy + dy]
   }
   async function insert(key, r, keep = false) {
     const p = app.catalog.prefabs[key]
@@ -266,7 +270,7 @@ export function gestures(app) {
     if (drag?.rect) {
       const r = view.pixels(drag.rect)
       if (drag.type === 'place' && app.prefab) ghost(g, drag.rect)
-      frame(g, r, true)
+      if (drag.type !== 'resize') frame(g, r, true)
       if (drag.type === 'box') return drawBox(g, drag, r)
       badge(
         g,
@@ -284,7 +288,8 @@ export function gestures(app) {
         if (guidesEnabled() && !view.preview && movable(target) && drag.targets.length <= 48)
           ghost(g, rect, target.key, target)
         if (target.id === drag.item) top = Math.min(top, pixels[1] - 18)
-        frame(g, pixels, true)
+        if (!view.preview && movable(target)) view.outline(g, target, color, true, dx, dy)
+        else if (!view.preview) frame(g, pixels, true)
         if (view.mode === 'rooms' && target.gapId != null) {
           const [gx, gy, gw, gh] = view.byId[target.gapId].rect
           frame(g, view.pixels([gx + dx, gy + dy, gw, gh]), true)
@@ -378,6 +383,7 @@ export function gestures(app) {
     if (drag?.handle?.arc) syncArcControls(view.byId[drag.id]?.turret?.limits)
     if (drag?.handle?.key.startsWith('range:') && drag.change)
       syncRangeControls(drag.change.operations[0], true)
+    if (view.transformDrag) syncRotation()
     view.transformDrag = null
     if (view.transformed && !app.draft) {
       view.transformed = null
@@ -595,6 +601,7 @@ export function gestures(app) {
             drag.change = { operations: [op], label: '变换选区' }
             drag.rotation = op.rotation
             drag.scale = op.scale
+            if (op.rotation !== undefined && op.ids.length === 1) syncRotation(op.rotation)
             // Release commits this pose directly; don't queue another preview ahead of its response.
             if (ev.type === 'pointerup') return
             drag.next = op
@@ -676,6 +683,16 @@ export function gestures(app) {
             ...(e.turret && drag.scale ? { turret: { ...e.turret, scale: drag.nextScale } } : {}),
             attrs: { ...e.attrs, ...(drag.scale ? { Scale: drag.nextScale } : {}) },
           }
+          // Keep the opposite grip fixed even when the sprite origin isn't at its center.
+          const [ax, ay] = resizeAnchor(drag.frame, drag.dir)
+          const [bx, by] = resizeAnchor(view.selectionFrame(view.preview), drag.dir)
+          const shiftX = Math.round(ax - bx)
+          const shiftY = Math.round(by - ay)
+          if (shiftX || shiftY) {
+            drag.rect[0] += shiftX
+            drag.rect[1] += shiftY
+            view.preview = { ...view.preview, rect: drag.rect }
+          }
           return app.previewChange()
         }
         case 'node':
@@ -734,6 +751,7 @@ export function gestures(app) {
           if (d.change && d.revision === app.scene.revision && (d.rotation % 360 || (d.scale ?? 1) !== 1))
             await app.edit(d.change.operations, d.change.label)
         } finally {
+          syncRotation()
           reset()
         }
         return

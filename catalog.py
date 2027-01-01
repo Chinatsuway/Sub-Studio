@@ -711,6 +711,8 @@ class Catalog:
                 or min(width, height) * scale < 1
             ),
         }
+        if not _yes(attrs.get("allowrotatingineditor", "true")):
+            info["allowRotation"] = False
         if name != source_name:
             info["sourceName"] = source_name
         if not is_item:

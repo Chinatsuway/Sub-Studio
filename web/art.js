@@ -216,6 +216,16 @@ export function lightSettings(e, def, i) {
   return row?.effective ? { ...def, ...row.effective } : def
 }
 
+// A single structure flip reverses the stored angle, not the direction of a screen-space turn.
+export function rotationOf(e, p) {
+  const a = e.attrs || {}
+  const angle = Number(e.turret?.baseRotation ?? a.Rotation ?? a.rotation ?? 0)
+  if (e.kind !== 'Structure') return angle
+  const fx = p?.canFlipX !== false && flag(a.flippedx ?? a.FlippedX)
+  const fy = p?.canFlipY !== false && flag(a.flippedy ?? a.FlippedY)
+  return fx !== fy ? -angle : angle
+}
+
 function parts(e, p, prefabs, contentsById, lights) {
   const a = e.attrs || {}
   const [left, y, w, h] = e.rect
@@ -945,6 +955,35 @@ export class Art {
 
   bounds(e, prefab) {
     return boundsOf(this.shapes(e, prefab), e.rect)
+  }
+
+  selectionFrame(e, prefab) {
+    const list = this.shapes(e, prefab)
+    if (list.length === 1) return list[0]
+    const cached = this.geometry.get(e)
+    if (cached.frame) return cached.frame
+    // Enclose all layers in the body's axes, including off-center and independently rotated parts.
+    const angle = rotationOf(e, prefab) * RAD
+    let left = Infinity,
+      right = -Infinity,
+      top = Infinity,
+      bottom = -Infinity
+    for (const part of list) {
+      if (!part.tint[3] || !part.width || !part.height) continue
+      const [x, y] = rotate(part.cx, part.cy, -angle)
+      const c = Math.abs(Math.cos(part.angle - angle))
+      const s = Math.abs(Math.sin(part.angle - angle))
+      const dx = (part.width * c + part.height * s) / 2
+      const dy = (part.width * s + part.height * c) / 2
+      left = Math.min(left, x - dx)
+      right = Math.max(right, x + dx)
+      top = Math.min(top, y - dy)
+      bottom = Math.max(bottom, y + dy)
+    }
+    if (left === Infinity) return list[0]
+    const [cx, cy] = rotate((left + right) / 2, (top + bottom) / 2, angle)
+    cached.frame = { cx, cy, width: right - left, height: bottom - top, angle }
+    return cached.frame
   }
 
   inBox(e, prefab, rect, crossing) {

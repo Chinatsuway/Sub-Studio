@@ -239,6 +239,130 @@ class EditorTests(unittest.TestCase):
                 self.assertEqual(field.input_value(), before)
                 self.assertEqual(self.inspect(item)["components"], original["components"])
 
+    def test_rotation_fields_preview_commit_and_cancel(self):
+        p = self.page
+        self.call("new", kind="Player", name="设置角度", discard=True)
+        (wall,) = self.add_entities(
+            dict(op="add", kind="Structure", identifier="bwbc", rect=[-120, 40, 240, 80], attrs={"Rotation": 50})
+        )
+        self.call("focus", ids=[wall], mode="design", rect=[-300, 220, 600, 440])
+        absolute = p.get_by_label("绝对旋转角度", exact=True)
+        relative = p.get_by_label("相对旋转角度", exact=True)
+
+        def angle():
+            return float(self.inspect(wall)["attrs"]["Rotation"])
+
+        def outline(degrees):
+            p.evaluate("SubStudio.ready()")
+            # Sample the long edge halfway between the corner and the white resize grip.
+            a = math.radians(degrees)
+            c, s = math.cos(a), math.sin(a)
+            point = self.screen([60 * c + 40 * s, 40 * c - 60 * s])
+            yellow = self.board.evaluate(
+                '''(canvas, [x,y]) => {
+                  const r = canvas.getBoundingClientRect()
+                  const data = canvas.getContext('2d').getImageData(
+                    (x-r.x)*canvas.width/r.width-3, (y-r.y)*canvas.height/r.height-3, 7, 7).data
+                  for (let i=0; i<data.length; i+=4)
+                    if (data[i]>235 && data[i+1]>175 && data[i+2]<45) return true
+                  return false
+                }''',
+                point,
+            )
+            self.assertTrue(yellow, f"未找到 {degrees}° 的选框")
+
+        revision = self.state()["revision"]
+        self.assertEqual(absolute.input_value(), "50")
+        outline(50)
+        absolute.fill("15")
+        p.wait_for_function("() => !!SubStudio.state().transformOverlaps")
+        self.assertEqual(relative.input_value(), "-35")
+        self.assertEqual(angle(), 50)
+        self.assertEqual(self.state()["revision"], revision)
+        outline(15)
+        with self.edit():
+            absolute.press("Enter")
+        self.assertEqual(angle(), 15)
+        with self.edit():
+            p.keyboard.press("Control+z")
+        self.assertEqual(angle(), 50)
+        relative.fill("15")
+        p.wait_for_function("() => !!SubStudio.state().transformOverlaps")
+        self.assertEqual(absolute.input_value(), "65")
+        outline(65)
+        with self.edit():
+            relative.press("Enter")
+        self.assertEqual(angle(), 65)
+        revision = self.state()["revision"]
+        relative.fill("-70")
+        p.wait_for_function("() => !!SubStudio.state().transformOverlaps")
+        self.assertEqual(absolute.input_value(), "355")
+        relative.press("Escape")
+        self.assertNotIn("transformOverlaps", self.state())
+        self.assertEqual(self.state()["revision"], revision)
+        self.assertEqual(absolute.input_value(), "65")
+        outline(65)
+        relative.fill("")
+        relative.press_sequentially("-10")
+        self.assertEqual(absolute.input_value(), "55")
+        relative.blur()
+        self.assertEqual(self.state()["revision"], revision)
+        self.assertEqual(absolute.input_value(), "65")
+        with self.edit():
+            p.keyboard.press("Control+z")
+        self.assertEqual(angle(), 50)
+        with self.edit():
+            p.keyboard.press("Control+y")
+        self.assertEqual(angle(), 65)
+
+    def test_flipped_wall_rotation_handles_and_local_resize(self):
+        p = self.page
+        self.call("new", kind="Player", name="翻转墙体", discard=True)
+        (wall,) = self.add_entities(
+            dict(op="add", kind="Structure", identifier="bwbc", rect=[-120, 40, 240, 80],
+                 attrs=dict(Rotation=5, flippedx=True))
+        )
+        self.call("focus", ids=[wall], mode="design", rect=[-300, 220, 600, 440])
+        absolute = p.get_by_label("绝对旋转角度", exact=True)
+        relative = p.get_by_label("相对旋转角度", exact=True)
+        self.assertEqual(absolute.input_value(), "355")
+        cx, cy = self.screen([0, 0])
+
+        def drag(mode, start, target):
+            p.get_by_role("button", name=mode, exact=True).click()
+            x, y = self.control("transform")
+            self.assertAlmostEqual(math.degrees(math.atan2(y - cy, x - cx)), start, delta=0.2)
+            radius = math.hypot(x - cx, y - cy)
+            a = math.radians(target)
+            p.mouse.move(x, y)
+            p.mouse.down()
+            p.mouse.move(cx + radius * math.cos(a), cy + radius * math.sin(a), steps=4)
+            p.wait_for_function("() => !!SubStudio.state().transformOverlaps")
+
+        revision = self.state()["revision"]
+        drag("绝对旋转", -5, 10)
+        self.assertEqual((absolute.input_value(), relative.input_value()), ("10", "15"))
+        p.keyboard.press("Escape")
+        p.mouse.up()
+        self.assertEqual(self.state()["revision"], revision)
+        self.assertEqual(absolute.input_value(), "355")
+        drag("相对旋转", 0, 15)
+        self.assertEqual(absolute.input_value(), "10")
+        with self.edit():
+            p.mouse.up()
+        self.assertEqual(float(self.inspect(wall)["attrs"]["Rotation"]), -10)
+        drag("绝对旋转", 10, 90)
+        with self.edit():
+            p.mouse.up()
+        self.assertEqual(float(self.inspect(wall)["attrs"]["Rotation"]), -90)
+        p.keyboard.press("t")
+        p.evaluate("SubStudio.ready()")
+        with self.edit():
+            self.drag([0, -120], [0, -152], "Alt")
+        x, y, w, h = self.inspect(wall)["rect"]
+        self.assertEqual((w, h), (272, 80))
+        self.assertEqual((x + w / 2, y - h / 2), (0, -16))
+
     def test_combined_selection_transform_keeps_group_and_undo(self):
         p = self.page
         self.call("new", kind="Shuttle", name="组合变换", discard=True)
@@ -251,8 +375,11 @@ class EditorTests(unittest.TestCase):
         centers = [(x + w / 2, y - h / 2) for x, y, w, h in (obj["rect"] for obj in original)]
         cx, cy = self.screen([sum(axis) / 2 for axis in zip(*centers)])
         p.locator('[data-action="transform-rotation"]').click()
+        self.assertEqual(p.locator("[data-rotation]").count(), 0)
         p.keyboard.press("Shift+t")
         x, y = self.control("transform")
+        handle = next(h for h in self.state()["controls"] if h["key"] == "transform")
+        self.assertIn("相对旋转", handle["title"])
         self.assertGreater(x, cx)
         before = self.state()["revision"]
         p.mouse.move(x, y)

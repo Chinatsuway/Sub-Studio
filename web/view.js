@@ -3,7 +3,7 @@ import { LightMap } from './lighting.js'
 import { arcFor, arcHandles, arcInfo, drawArc } from './turret.js'
 import { rangeGuide, rangeBounds } from './ranges.js'
 import { transformHandle } from './transform.js'
-import { center, clamp } from './math.js'
+import { center, clamp, rotate } from './math.js'
 import { layoutContext, layoutOverlay } from './layout-overlay.js'
 import { analyzeCoverage, mountChoices } from './coverage.js'
 import { wireView } from './wire-focus.js'
@@ -191,19 +191,43 @@ export class View {
   pixels(rect) {
     return [...this.screen(...rect), rect[2] * this.zoom, rect[3] * this.zoom]
   }
+  selectionFrame(e) {
+    if (e.kind === 'Item' || e.kind === 'Structure') {
+      const part = this.art.selectionFrame(e, this.prefabs[e.key])
+      if (part) return part
+    }
+    const [x, y, width, height] = e.rect
+    return { cx: x + width / 2, cy: -y + height / 2, width, height, angle: 0 }
+  }
+  outline(g, e, color, selected, dx = 0, dy = 0) {
+    const { cx, cy, width, height, angle } = this.selectionFrame(e)
+    const w = width * this.zoom
+    const h = height * this.zoom
+    g.save()
+    g.translate(...this.screen(cx + dx, -cy + dy))
+    g.rotate(angle)
+    box(g, [-w / 2 - 1, -h / 2 - 1, w + 2, h + 2], ink, 2)
+    box(g, [-w / 2, -h / 2, w, h], color, selected ? 2 : 1, selected ? '#ffcc0018' : '#ffffff15')
+    g.restore()
+  }
   handles(e) {
     if (e.wire || e.parent || e.kind === 'WayPoint' || this.transform) return []
-    const [x, y, w, h] = this.pixels(e.rect),
-      p = this.prefabs[e.key]
+    const frame = this.selectionFrame(e)
+    const { cx, cy, width, height, angle } = frame
+    const p = this.prefabs[e.key]
     const result = []
-    const add = (i, j, scale = false) =>
+    const add = (i, j, scale = false) => {
+      const [dx, dy] = rotate((i - 0.5) * width, (j - 0.5) * height, angle)
+      const axis = Math.round(Math.atan2(dy, dx) * 4 / Math.PI)
       result.push({
         id: e.id,
         dir: [i, j],
-        pt: [x + i * w, y + j * h],
+        pt: this.screen(cx + dx, -cy - dy),
+        frame,
         scale,
-        cursor: i === 0.5 ? 'ns-resize' : j === 0.5 ? 'ew-resize' : i === j ? 'nwse-resize' : 'nesw-resize',
+        cursor: ['ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize'][(axis + 4) % 4],
       })
+    }
     for (const [i, j] of [
       [0, 0],
       [1, 0],
@@ -211,11 +235,11 @@ export class View {
       [1, 1],
     ])
       add(i, j, !!p)
-    if (h >= 30 && (!p || p.resizeX)) {
+    if (height * this.zoom >= 30 && (!p || p.resizeX)) {
       add(0, 0.5)
       add(1, 0.5)
     }
-    if (w >= 30 && (!p || p.resizeY)) {
+    if (width * this.zoom >= 30 && (!p || p.resizeY)) {
       add(0.5, 0)
       add(0.5, 1)
     }
@@ -577,10 +601,7 @@ export class View {
       if (selected) for (const node of e.nodes) point(g, ...this.screen(...node), 4, color)
       return
     }
-    const r = this.pixels(e.rect)
-    const [x, y, w, h] = r
-    box(g, [x - 1, y - 1, w + 2, h + 2], ink, 2)
-    box(g, r, color, selected ? 2 : 1, selected ? '#ffcc0018' : '#ffffff15')
+    this.outline(g, e, color, selected)
     if (!selected || this.selection.size > 1) return
     if (!this.wiring)
       for (const {
@@ -591,6 +612,7 @@ export class View {
         box(g, [px - 4, py - 4, 8, 8], ink, 1.5, side ? '#fff' : color)
       }
     if (this.mode !== 'agent' && this.mode !== 'rooms' && !this.annotateIds?.length) {
+      const [x, y, w, h] = this.pixels(this.art.bounds(e, this.prefabs[e.key]))
       const caption = '#' + e.id + '  ' + e.name.slice(0, 22)
       g.font = text
       const min = g.measureText(caption).width / 2 + 28
@@ -610,7 +632,7 @@ export class View {
         g.setLineDash([4, 3])
         line(g, this.screen(...center(e.rect)), this.screen(...center(target.rect)), color, 1.5)
         g.setLineDash([])
-        box(g, this.pixels(target.rect), color, 1)
+        this.outline(g, target, color, false)
       }
     }
     if (!this.wiring && (this.mode === 'wires' || this.mode === 'agent')) {

@@ -70,6 +70,19 @@ export function coordinate(value, i, owner) {
   const label = ['横坐标', '纵坐标', '宽度', '高度'][i]
   return `<div class="coordinate" ${helpFor(['X', 'Y', 'Width', 'Height'][i], owner)}><b>${['X', 'Y', '宽', '高'][i]}</b>${stepper(label, [1, i >= 2 ? 1 : undefined])}<input type="number" step="1" value="${esc(value)}" data-dim="${i}" aria-label="${label}"></div>`
 }
+export function rotationFields(angle, transform) {
+  return ['absolute', 'relative'].map((mode) => {
+    const relative = mode === 'relative'
+    const label = relative ? '相对旋转' : '绝对旋转'
+    const active = !!transform?.rotation && !!transform.relative === relative
+    const hint = relative ? '在原角度上增减，顺时针为正' : '设置最终角度，顺时针为正'
+    return `<div class="property rotation-field">
+      <button type="button" data-action="rotation-${mode}" aria-pressed="${active}" title="切换旋转柄：${hint}">${label}</button>
+      <div class="editor">${stepper(label, bounds.rotation)}<input type="number" step="any"
+        ${relative ? '' : 'data-field="Rotation"'} data-rotation="${mode}" aria-label="${label}角度"
+        title="${hint}。回车应用，Esc 取消" value="${relative ? 0 : angle}"><span class="suffix">°</span></div></div>`
+  }).join('')
+}
 export function field(key, value, e, component, index, prefab) {
   const lower = key.toLowerCase(),
     label = propertyName(key, component || e?.kind || '')
@@ -130,6 +143,7 @@ function adjust(input, sign, modifiers) {
     spec.max === '' ? Infinity : +spec.max
   )
   input.value = String(value)
+  if (input.dataset.rotation) input.dispatchEvent(new Event('input', { bubbles: true }))
 }
 export function controlEvents(root) {
   let hold = null
