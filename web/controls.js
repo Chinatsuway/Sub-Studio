@@ -2,6 +2,7 @@ import { esc, icon } from './ui.js'
 import { propertyName } from './zh.js'
 import { helpFor } from './property-hints.js'
 import { clamp } from './math.js'
+import { color } from './art.js'
 
 const bounds = {
   rotation: [0.1],
@@ -53,7 +54,6 @@ const textFields = new Set(
    expression welcomemessage linestartsymbol`.split(/\s+/)
 )
 const decimal = /^(?:[+-]?(?:\d+\.?\d*|\.\d+)(?:[Ee][+-]?\d+)?)$/
-const rgb = /^(?:\d{1,3},\s*){2,3}\d{1,3}$/
 const pairNames =
   /^(?:textureoffset|texturescale|dropshadowoffset|offset|holdpos|aimpos|guiframeoffset|propellerpos|barrelpos|rotationlimits|size|swingamount|swingspeed|offsetonselectedmultiplier|disallowattachingoversize|offsetonselected|lightoffset|triggerdistance|detectoffset|bodyoffset|exitpointsize|(?:spawn|crew)area(?:bounds|offset))$/i
 function limits(key, e, p, component) {
@@ -106,12 +106,9 @@ export function field(key, value, e, component, index, prefab) {
   let input,
     vector = false
   if (isColor) {
-    const picker = rgb.test(raw)
-      ? `<input type="color" value="#${raw
-          .split(',')
-          .slice(0, 3)
-          .map((c) => clamp(+c, 0, 255).toString(16).padStart(2, '0'))
-          .join('')}" data-tint aria-label="选择${esc(label)}">`
+    const rgb = color(raw, null)?.slice(0, 3).map((n) => n.toString(16).padStart(2, '0')).join('')
+    const picker = rgb
+      ? `<input type="color" value="#${rgb}" data-tint aria-label="选择${esc(label)}">`
       : ''
     input = `${picker}<input type="text" ${attr} value="${safe}" placeholder="R,G,B 或 R,G,B,A">`
   } else if (!isText && /^(true|false)$/i.test(raw)) {
@@ -233,13 +230,12 @@ export function controlEvents(root) {
     if (keyboard?.input === ev.target) keyboard = null
     if (!ev.target.hasAttribute('data-tint')) return
     const field = ev.target.nextElementSibling
-    const alpha = field.value.split(',').slice(3)
-    field.value = ev.target.value
-      .slice(1)
-      .match(/../g)
-      .map((v) => parseInt(v, 16))
-      .concat(alpha)
-      .join(',')
+    const alpha = color(field.value)[3]
+    const rgb = color(ev.target.value).slice(0, 3)
+    const rgba = [...rgb, alpha]
+    field.value = Math.max(...rgba) <= 1
+      ? ev.target.value + alpha.toString(16).padStart(2, '0')
+      : rgba.join(',')
     field.dispatchEvent(new Event('change', { bubbles: true }))
   })
 }

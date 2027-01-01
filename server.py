@@ -21,11 +21,10 @@ import edits
 from blueprint import DEFAULT_GAME, LIMIT
 from campaign_import import CampaignImports
 from game_ui import crop_png
-from installation import BASE, service_id
+from installation import BASE, editor_port, service_id
 from renderer import Renderer
 from studio import NO_DOCUMENT, Conflict, Studio
 
-PORT = 18470
 WEB = BASE / "web"
 
 
@@ -129,6 +128,7 @@ class LocalEditor:
                         revision=studio.catalog_revision,
                         prefabs=catalog.prefabs,
                         metadataIntegers=edits._META_INTEGERS,
+                        colors=catalog.colors,
                         connectors=catalog.connector_sprites,
                         guiStyles=catalog.gui.styles,
                         guiFonts=catalog.gui.font_urls,
@@ -257,7 +257,7 @@ class LocalEditor:
         directory = WEB / "vendor" if request.url.path.startswith("/vendor/") else WEB
         path = directory / name
         if (
-            path.suffix not in {".html", ".css", ".js", ".svg", ".ico", ".woff2", ".webp"}
+            path.suffix not in {".html", ".css", ".js", ".svg", ".webp"}
             or path.resolve().parent != directory
             or not path.is_file()
         ):
@@ -315,12 +315,12 @@ def main():
     parser = argparse.ArgumentParser(description="SubStudio · Barotrauma 蓝图编辑服务")
     parser.add_argument("--game", type=Path, default=Path(os.environ.get("BAROTRAUMA_DIR", DEFAULT_GAME)))
     parser.add_argument("--projects", type=Path)
-    parser.add_argument("--port", type=int, default=PORT)
+    parser.add_argument("--port", type=int)
     parser.add_argument(
         "--idle", type=int, default=0, help="无请求且没有待保存修改时的退出秒数，0 表示保持运行"
     )
     args = parser.parse_args()
-    editor = LocalEditor(args.game, args.port, args.projects)
+    editor = LocalEditor(args.game, editor_port(args.port), args.projects)
     editor.create_server(args.idle).run()
 
 

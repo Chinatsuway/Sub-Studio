@@ -34,6 +34,24 @@ class TransparentItemTests(unittest.TestCase):
     def hits(self, point):
         return self.page.evaluate("xy => SubStudio.pick(...xy).map(e => e.id)", self.screen(point))
 
+    def test_alternate_colors_keep_alpha_in_picker_and_preview(self):
+        (box,) = self.add_entities(dict(op="add", identifier="junctionbox", x=0, y=0))
+        for tint in ("Transparent", "#0000", "{R:100 G:80 B:60 A:0}"):
+            with self.subTest(tint=tint):
+                self.add_entities(dict(op="set", id=box, attrs={"SpriteColor": tint}))
+                self.focus()
+                p = self.page
+                point = center(self.inspect(box)["rect"])
+                self.assertEqual(self.hits(point), [box])
+                shot = p.evaluate("SubStudio.snapshot({mode:'clean', transparent:true, width:400, height:320})")
+                with Image.open(BytesIO(base64.b64decode(shot["png"]))) as image:
+                    self.assertIsNone(image.getchannel("A").getbbox())
+                p.mouse.click(*self.screen(point))
+                swatch = p.locator('input[data-tint]:has(+ input[data-field="SpriteColor"])')
+                with self.edit():
+                    swatch.evaluate("el=>{el.value='#6094ba';el.dispatchEvent(new Event('change',{bubbles:true}))}")
+                self.assertEqual(self.inspect(box)["attrs"]["SpriteColor"], "96,148,186,0")
+
     def test_change_alpha_import_and_use(self):
         p = self.page
         (box,) = self.add_entities(dict(op="add", identifier="junctionbox", x=0, y=0))

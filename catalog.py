@@ -43,14 +43,26 @@ def _vector(value, default=(0, 0)):
     return [_number(v) for v in parts] if len(parts) == len(default) else list(default)
 
 
-def _color(value):
+GAME_COLORS = {
+    key: list(ImageColor.getcolor(key, "RGBA"))
+    for key in tuple(ImageColor.colormap)
+    if "grey" not in key and key != "rebeccapurple"
+}
+GAME_COLORS.update(transparent=[0, 0, 0, 0], transparentblack=[0, 0, 0, 0], monogameorange=[231, 60, 0, 255])
+RGBA_FIELDS = re.compile(r"\{r:([0-9]{1,3}) g:([0-9]{1,3}) b:([0-9]{1,3}) a:([0-9]{1,3})\}", re.I)
+
+
+def _color(value, palette=None):
     if not value:
         return [255, 255, 255, 255]
     if "," not in value:
-        try:
-            return list(ImageColor.getcolor(value, "RGBA"))
-        except ValueError:
-            return [255, 255, 255, 255]
+        key = value.strip().lower()
+        if re.fullmatch(r"#[0-9a-f]{1,8}", key):
+            digits = key[1:] + "ff" if len(key) == 7 else key[1:].zfill(8)
+            return list(bytes.fromhex(digits))
+        if match := RGBA_FIELDS.fullmatch(key):
+            return [min(255, int(n)) for n in match.groups()]
+        return (palette or GAME_COLORS).get(key, [255, 255, 255, 255]).copy()
     values = [_number(v) for v in value.split(",")[:4]]
     factor = 255 if max(values) <= 1 else 1
     return [int(max(0, min(255, x * factor))) for x in values] + [255] * (4 - len(values))
@@ -70,7 +82,7 @@ _LIGHT_NUMBERS = {
 }
 
 
-def light_values(attrs, *, defaults=False):
+def light_values(attrs, *, defaults=False, palette=None):
     values = {}
     for key, (default, limit) in _LIGHT_NUMBERS.items():
         if defaults or key.lower() in attrs:
@@ -84,7 +96,7 @@ def light_values(attrs, *, defaults=False):
     if defaults or "lightoffset" in attrs:
         values["offset"] = _vector(attrs.get("lightoffset"))
     if defaults or "lightcolor" in attrs:
-        values["color"] = _color(attrs.get("lightcolor"))
+        values["color"] = _color(attrs.get("lightcolor"), palette)
     if defaults:
         values["on"] = False
     for key, value in attrs.items():
@@ -292,7 +304,8 @@ class Catalog:
         self.vanilla_stacks: dict[str, ET.Element] = {}
         self.textures: dict[str, Path] = {}
         self.connector_sprites: dict[str, dict] = {}
-        self.gui=GameUI()
+        self.gui = GameUI()
+        self.colors = GAME_COLORS.copy()
         self.packages: list[dict] = []
         self.manifests: list[Path] = []
         self.files: list[tuple[str, Path, str]] = []
@@ -307,7 +320,7 @@ class Catalog:
         self._zh = {}
         self._overrides = set()
         self._specs = {kind: {} for kind in (
-            "Item", "Structure", "ItemExtensions", "Faction", "Technology", "PurchasableOutpostModule", "Upgrade"
+            "Item", "Structure", "ItemExtensions", "Faction", "Technology", "PurchasableOutpostModule", "Upgrade", "GUIColor"
         )}
         self._clear = defaultdict(int)
         self._parents = set()
@@ -332,10 +345,14 @@ class Catalog:
             slot = ET.Element("InventorySlot", texture=atlas, sourcerect="10,6,119,120")
             self.gui.read_style(self, _Spec(packages[0], packages[0].manifest, slot, False, False, False))
         self.texts = self._english | self._zh
-        self.factions = {
-            key: _fields(spec.element).get("name") or self.texts.get("faction." + key, key)
-            for key, spec in self._selected("Faction")
-        }
+        for key, spec in self._selected("GUIColor"):
+            self.colors["gui." + key] = _color(_fields(spec.element)["color"], self.colors)
+        self.factions = {}
+        for key, spec in self._selected("Faction"):
+            self.factions[key] = _fields(spec.element).get("name") or self.texts.get("faction." + key, key)
+            icon = _child(spec.element, "icon")
+            if icon is not None:
+                self.colors["faction." + key] = _color(_fields(icon).get("color"), self.colors)
         self.harbor.technologies = {key for key, _ in self._selected("Technology")}
         for _, spec in self._selected("PurchasableOutpostModule"):
             self.harbor.register(spec, self)
@@ -506,6 +523,10 @@ class Catalog:
                 self._read_ui(pkg, path, child, group, override or tag == "override")
             return
         spec = _Spec(pkg, path, root, override, group, False)
+        if not len(root) and "color" in _fields(root):
+            colors = self._specs["GUIColor"]
+            if tag not in colors or spec.priority < colors[tag].priority:
+                colors[tag] = spec
         self.gui.read_style(self, spec)
         part = _CONNECTOR_PARTS.get(tag)
         if part and self.gui._owners.get(tag) == spec.priority:
@@ -650,7 +671,7 @@ class Catalog:
             "depth": max(0.001, min(0.999, _number(attrs.get("depth"), 0.001))),
             "flipX": _yes(attrs.get("fliphorizontal", attrs.get("fliphorizontally", ""))),
             "flipY": _yes(attrs.get("flipvertical", attrs.get("flipvertically", ""))),
-            "color": _color(attrs.get("color")),
+            "color": _color(attrs.get("color"), self.colors),
         }
         if element.tag.lower() == "lighttexture":
             sprite["size"] = _vector(attrs.get("size"), (1, 1))
@@ -719,8 +740,8 @@ class Catalog:
             "depth": sprite["depth"] if sprite else 0.001,
             "sprite": sprite,
             "icon": icon,
-            "iconColor": _color(attrs.get("inventoryiconcolor")),
-            "color": _color(attrs.get("spritecolor")),
+            "iconColor": _color(attrs.get("inventoryiconcolor"), self.colors),
+            "color": _color(attrs.get("spritecolor"), self.colors),
             "resizeX": resize_x,
             "resizeY": resize_y,
             "canFlipX": _yes(sprite_attrs.get("canflipx", "true")),
@@ -812,7 +833,7 @@ class Catalog:
         for child, parent in sources:
             a = _fields(child)
             bulb = next((c for c in reversed(child) if c.tag.lower() in ("sprite", "lightsprite")), None)
-            light = light_values(a, defaults=True)
+            light = light_values(a, defaults=True, palette=self.colors)
             light.update(
                 parent=parent.tag.lower() if parent is not None else "",
                 sprite=self._sprite(spec, bulb),

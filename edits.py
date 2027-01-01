@@ -6,10 +6,8 @@ from itertools import groupby
 from math import cos, dist, floor, isfinite, radians, sin
 from xml.etree import ElementTree as ET
 
-from PIL import ImageColor
-
 from blueprint import validate_name
-from catalog import _vector, item_lights
+from catalog import GAME_COLORS, RGBA_FIELDS, _vector, item_lights
 
 MAX_ID = 65531
 MAX_STACK = 63
@@ -929,8 +927,6 @@ _COLOR_FIELDS = {
         "underfertilizedcolor", "overfertilizedcolor",
     },
 }
-_COLOR_NAMES = {name for name in ImageColor.colormap if "grey" not in name and name != "rebeccapurple"}
-_COLOR_NAMES.update(("transparent", "transparentblack", "monogameorange"))
 _DECIMAL = re.compile(r"[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 
 
@@ -938,9 +934,9 @@ def _valid_color(value):
     if isinstance(value, str):
         if "," not in value:
             value = value.strip().lower()
-            if match := re.fullmatch(r"\{r:([0-9]{1,3}) g:([0-9]{1,3}) b:([0-9]{1,3}) a:([0-9]{1,3})\}", value):
+            if match := RGBA_FIELDS.fullmatch(value):
                 return all(int(channel) <= 255 for channel in match.groups())
-            return value in _COLOR_NAMES or bool(re.fullmatch(r"#[0-9a-f]{1,8}|(?:gui|faction)\.[^\s,]+", value))
+            return value in GAME_COLORS or bool(re.fullmatch(r"#[0-9a-f]{1,8}|(?:gui|faction)\.[^\s,]+", value))
         value = value.split(",")
     if not isinstance(value, list) or len(value) not in (3, 4):
         return False

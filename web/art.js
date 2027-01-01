@@ -21,20 +21,30 @@ function pair(value, fallback = ZERO) {
   return Number.isFinite(+x) && Number.isFinite(+y) ? [+x, +y] : fallback
 }
 
+let names = {}
+export function setColorNames(colors) {
+  names = colors
+}
+
 export function color(value, fallback = WHITE) {
   if (Array.isArray(value)) return value
   if (!value) return fallback
-  if (/^#([0-9a-f]{6}|[0-9a-f]{8})$/i.test(value)) {
-    const [r, g, b, a = 255] = value
-      .slice(1)
-      .match(/../g)
-      .map((n) => parseInt(n, 16))
-    return [r, g, b, a]
+  if (!value.includes(',')) {
+    const key = value.trim().toLowerCase()
+    if (Object.hasOwn(names, key)) return names[key].slice()
+    if (/^#[0-9a-f]{1,8}$/.test(key)) {
+      const hex = key.length === 7 ? key.slice(1) + 'ff' : key.slice(1).padStart(8, '0')
+      return hex.match(/../g).map((n) => parseInt(n, 16))
+    }
+    const channels = key.match(/^\{r:(\d{1,3}) g:(\d{1,3}) b:(\d{1,3}) a:(\d{1,3})\}$/)
+    return channels ? channels.slice(1).map((n) => Math.min(+n, 255)) : fallback
   }
   const c = value.split(',').map(Number)
-  if (c.length < 3 || !c.every(Number.isFinite)) return fallback
+  if (c.length < 3 || c.length > 4 || !c.every(Number.isFinite)) return fallback
   const scale = c.some((n) => n > 1) ? 1 : 255
-  return [c[0] * scale, c[1] * scale, c[2] * scale, c[3] == null ? 255 : c[3] * scale]
+  const rgba = c.map((n) => Math.trunc(Math.max(0, Math.min(n * scale, 255))))
+  if (rgba.length === 3) rgba.push(255)
+  return rgba
 }
 
 function multiply(a, b) {

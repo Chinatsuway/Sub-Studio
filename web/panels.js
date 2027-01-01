@@ -672,7 +672,7 @@ function brightnessSlider(rgba, room = false) {
 function previewLevel(slider) {
   const e = view.byId[+$('.inspected').dataset.entity]
   const input = slider.parentElement.previousElementSibling.querySelector('[data-field]')
-  const rgba = color(input.value)
+  const rgba = [...color(input.value)]
   rgba[3] = +slider.value
   input.value = rgba.join(',')
   slider.nextElementSibling.value = slider.value

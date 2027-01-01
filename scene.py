@@ -234,7 +234,7 @@ def components(element, catalog, full=False):
                 for k, v in child.attrib.items()
                 if use_saved or k.lower() not in _PREFAB_LIGHT_FIELDS
             }
-            row["effective"] = light_values(values)
+            row["effective"] = light_values(values, palette=getattr(catalog, "colors", None))
         elif name == "itemlabel":
             values = {k.lower(): v for k, v in row.get("defaults", {}).items()}
             values.update((k.lower(), v) for k, v in child.attrib.items())

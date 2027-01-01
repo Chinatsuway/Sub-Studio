@@ -10,7 +10,14 @@ internal static class Program
     static void Main()
     {
         ApplicationConfiguration.Initialize();
-        Application.Run(new EditorWindow(new Uri("http://127.0.0.1:18470/")));
+        string setting = Environment.GetEnvironmentVariable("SUBSTUDIO_PORT") ?? "18470";
+        if (!int.TryParse(setting, out int port) || port is < 1 or > 65535)
+        {
+            MessageBox.Show("SUBSTUDIO_PORT 应为 1 到 65535 之间的整数。", "SubStudio",
+                MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
+        Application.Run(new EditorWindow(new Uri($"http://127.0.0.1:{port}/")));
     }
 }
 

@@ -28,6 +28,15 @@ def stamp(state):
 
 
 class AgentTests(unittest.TestCase):
+    def test_local_port_shared_by_canvas_and_client(self):
+        with patch.dict(os.environ, SUBSTUDIO_PORT="21841"):
+            self.assertEqual(schema()["canvas"], Client().origin + "/?agent=1")
+            self.assertEqual(Client(port=21842).port, 21842)
+        for port in ("wrong", "0", "65536"):
+            with self.subTest(port=port), patch.dict(os.environ, SUBSTUDIO_PORT=port):
+                with self.assertRaisesRegex(ValueError, "SUBSTUDIO_PORT"):
+                    Client()
+
     def test_guards_before_connecting(self):
         async def exercise():
             client = Client(port=65535)

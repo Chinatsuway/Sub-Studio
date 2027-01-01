@@ -180,6 +180,32 @@ class CatalogTests(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(xml, encoding="utf-8")
 
+    def test_named_colors_follow_ui_and_faction_overrides(self):
+        self.write("Content/Vanilla.xml", """
+            <contentpackage name="Vanilla">
+              <UIStyle file="Content/style.xml"/>
+              <Factions file="Content/factions.xml"/>
+              <Item file="Content/lights.xml"/>
+            </contentpackage>""")
+        self.write("Content/style.xml", '<style><Red color="223,45,0"/></style>')
+        self.write("Content/factions.xml", """
+            <Factions><Faction identifier="crew"><Icon color="GUI.Red"/></Faction></Factions>""")
+        self.write("Content/lights.xml", """
+            <Items>
+              <Item identifier="light" spritecolor="Transparent" inventoryiconcolor="Faction.crew">
+                <LightComponent LightColor="{R:1 G:1 B:0 A:0}" range="10"/>
+              </Item>
+            </Items>""")
+        self.write("LocalMods/Patch/filelist.xml", """
+            <contentpackage name="Patch"><UIStyle file="%ModDir%/style.xml"/></contentpackage>""")
+        self.write("LocalMods/Patch/style.xml", '<Override><Red color="#2A6E77AA"/></Override>')
+        base = Catalog(self.game, regular_paths=[]).prefabs["light"]
+        patched = Catalog(self.game).prefabs["light"]
+        self.assertEqual(base["color"], [0, 0, 0, 0])
+        self.assertEqual(base["lights"][0]["color"], [1, 1, 0, 0])
+        self.assertEqual(base["iconColor"], [223, 45, 0, 255])
+        self.assertEqual(patched["iconColor"], [42, 110, 119, 170])
+
     def test_priority_dependencies_translation_and_atlas(self):
         cat = self.catalog
         self.assertEqual([p["name"] for p in cat.packages], ["Vanilla", "Patch", "Source"])

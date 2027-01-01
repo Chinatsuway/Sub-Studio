@@ -14,7 +14,8 @@ from typing import Any, Literal
 from urllib.parse import urlencode
 from zipfile import is_zipfile
 
-from installation import BASE, service_id
+from blueprint import atomic_save
+from installation import BASE, editor_port, service_id
 
 TEXTURES = (".png", ".jpg", ".jpeg", ".webp", ".bmp")
 Mode = Literal["agent", "design", "rooms", "wires", "paths", "clean"]
@@ -114,7 +115,7 @@ def schema():
                 "maxCountPerCategory": 2,
             }},
         ],
-        "canvas": f"http://127.0.0.1:{os.environ.get('SUBSTUDIO_PORT', '18470')}/?agent=1",
+        "canvas": f"http://127.0.0.1:{editor_port()}/?agent=1",
         "survey": [
             {"action": "survey"},
             {"action": "survey", "room": "压载舱", "side": "right", "system": "pumps", "out": "泵房.png"},
@@ -349,9 +350,7 @@ def _compact(values):
 
 class Client:
     def __init__(self, port=None):
-        self.port = int(port if port is not None else os.environ.get("SUBSTUDIO_PORT", "18470"))
-        if not 1 <= self.port <= 65535:
-            raise ValueError("SUBSTUDIO_PORT 应为 1 到 65535 之间的整数。")
+        self.port = editor_port(port)
         self.origin = f"http://127.0.0.1:{self.port}"
         self.installation = service_id()
         self.lock = asyncio.Lock()
@@ -609,8 +608,7 @@ class Client:
             if target is not None:
                 if data["pack"] and not is_zipfile(BytesIO(result)):
                     raise ValueError("当前服务未返回 ZIP 包。请先保存现有编辑，再用支持贴图导出的服务重试。")
-                with target.open("xb") as stream:
-                    stream.write(result)
+                atomic_save(target, result)
                 return dict(
                     path=str(target), bytes=len(result), session=data["session"], revision=data["revision"]
                 )
@@ -1321,7 +1319,7 @@ async def cli(options):
     result = await Client().call(data)
     if "png" in result:
         try:
-            target.write_bytes(base64.b64decode(result.pop("png")))
+            atomic_save(target, base64.b64decode(result.pop("png")), replace=True)
         except OSError as error:
             if not result.get("result", {}).get("committed"):
                 raise

@@ -1,3 +1,5 @@
+import { setColorNames } from './art.js'
+
 export async function call(action, args = {}) {
   const response = await fetch('/api', {
     method: 'POST',
@@ -24,7 +26,9 @@ export async function readResponse(response, binary = false) {
 export async function loadCatalog() {
   const r = await fetch('/api/catalog')
   if (!r.ok) throw Error('无法读取游戏资源')
-  return r.json()
+  const catalog = await r.json()
+  setColorNames(catalog.colors)
+  return catalog
 }
 export async function waitForStudio() {
   for (;;) {
