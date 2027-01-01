@@ -263,7 +263,7 @@ function changeSetting(body, app, e, pin, value) {
   if (op.attrs) return app.edit([op], e.name + ' · 设备设置')
 }
 
-export function mountInstrument(unit, app, e, previous) {
+export function mountInstrument(unit, app, e) {
   const body = document.createElement('section')
   body.className = 'instrument scroll'
   const kind = (body.dataset.instrument = instrumentKind(e))
@@ -278,7 +278,7 @@ export function mountInstrument(unit, app, e, previous) {
     if (heads[1]) heads[1].textContent = '产出'
     app.run(async () => {
       const { mountFabrication } = await import('./fabrication.js')
-      if (station.isConnected) return mountFabrication(station, app, e, previous?.querySelector('.fabrication'))
+      if (station.isConnected) return mountFabrication(station, app, e, unit.local)
     })
   }
   const send = (pin, value) =>

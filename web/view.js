@@ -874,7 +874,7 @@ export class View {
       g.drawImage(this.base, 0, 0)
     }
     g.setTransform(this.ratio, 0, 0, this.ratio, 0, 0)
-    const map = this.lighting && lightBudget ? (this.lightMap ??= new LightMap()) : null
+    const map = this.lighting ? (this.lightMap ??= new LightMap()) : null
     if (map) {
       try {
         if (!this.ships[0].lights) this.ships = this.compose()

@@ -252,7 +252,7 @@ export class LightMap {
           throw Error('无法加载灯光贴图')
         }
       }
-      if (waiting) return
+      if (waiting || !budget) return
       this.textures = null
       if (this.dynamicBackground) {
         g.resetTransform()

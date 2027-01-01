@@ -105,12 +105,13 @@ function detail(data, crafting) {
     ${crafting ? item.ingredients.map((i) => material(i, data.sources)).join('') : item.products.map((i) => product(i, item.randomCount)).join('')}`
 }
 
-export function mountFabrication(root, app, machine, previous) {
+export function mountFabrication(root, app, machine, local) {
   const crafting = root.parentElement.dataset.instrument === 'fabricator'
-  const state = (root.recipeState = { q: '', key: '', offset: 0, ready: false, ...previous?.recipeState })
+  const state = (local.recipe ??= { q: '', key: '', offset: 0, ready: false })
   if (!crafting) {
-    root.inputs = machine.containers[0]?.slots.flat() || []
-    const fresh = previous?.inputs && root.inputs.findLast((id) => !previous.inputs.includes(id))
+    const inputs = machine.containers[0]?.slots.flat() || []
+    const fresh = local.inputs && inputs.findLast((id) => !local.inputs.includes(id))
+    local.inputs = inputs
     if (fresh) Object.assign(state, { q: '', key: app.view.byId[fresh].key, offset: 0 })
   }
   const filter = crafting ? '材料齐全' : '已投料'

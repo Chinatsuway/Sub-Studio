@@ -179,7 +179,7 @@ function renderUnit(unit, app, e, pane, peer, previous) {
     ${peer ? `<button data-unpair title="取消并排" aria-label="取消并排">${icon('x', 16)}</button>` : actionBtn('device-close', 'x', '', '关闭设备 (E)')}
   </div>`
   if (pane === 'circuit') mountCircuit(unit, app, e)
-  else if (pane === 'control') mountInstrument(unit, app, e, previous?.instrument)
+  else if (pane === 'control') mountInstrument(unit, app, e)
   else if (pane === 'inventory') {
     unit.insertAdjacentHTML(
       'beforeend',
@@ -224,7 +224,6 @@ export function renderDevice(app) {
         local: unit.local,
         pane: unit.dataset.pane,
         scroll: unit.lastElementChild.scrollTop,
-        instrument: unit.querySelector('.instrument'),
       },
     ])
   )

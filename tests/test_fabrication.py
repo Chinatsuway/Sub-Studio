@@ -246,6 +246,13 @@ class FabricationUITests(unittest.TestCase):
         self.use(14)
         self.panel.locator("[data-fab-q]").fill("steel")
         self.panel.locator("[data-fab-part=iron]").filter(has_text="0 / 2").wait_for()
+        p.evaluate("() => { for (let i=0; i<2; i++) window.dispatchEvent(new Event('resize')) }")
+        self.panel.locator("[data-recipe=steel]").wait_for()
+        self.assertEqual(self.panel.locator("[data-fab-q]").input_value(), "steel")
+        self.panel.locator('[data-device-id="14"] [data-device="pins"]').click()
+        self.panel.locator('[data-device-id="14"] [data-device="control"]').click()
+        self.panel.locator("[data-fab-part=iron]").filter(has_text="0 / 2").wait_for()
+        self.assertEqual(self.panel.locator("[data-fab-q]").input_value(), "steel")
         self.assertEqual(self.panel.locator(".device-unit").count(), 2)
         self.assertEqual(
             self.call("inspect", id=14, recipes=True, recipe="steel")["fabrication"]["selected"]["key"],
