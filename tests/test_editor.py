@@ -155,6 +155,40 @@ class EditorTests(unittest.TestCase):
         self.page.evaluate("SubStudio.ready()")
         return next(h["point"] for h in self.state()["controls"] if h["key"] == key)
 
+    def test_turret_layers_follow_aim(self):
+        self.call("new", kind="Player", name="炮管", discard=True)
+        guns = self.add_entities(*(
+            dict(op="add", identifier=key, x=i * 400, y=0)
+            for i, key in enumerate(("chaingun", "pulselaser"))
+        ))
+        for angle in (270, 225, 315):
+            self.add_entities(*(
+                dict(op="set", id=n, component="Turret", attrs=dict(RotationLimits=[angle-30, angle+30]))
+                for n in guns
+            ))
+            layers = self.page.evaluate("""async ids => {
+                const {Art, turretPose} = await import('./art.js')
+                const art = new Art()
+                const {prefabs} = await (await fetch('/api/catalog')).json()
+                const {entities} = await SubStudio.call('scene')
+                return ids.map(id => {
+                    const e = entities.find(row => row.id === id), p = prefabs[e.key]
+                    const pose = turretPose(e, p)
+                    return art.shapes(e, p).filter(s => s.sprite !== p.sprite).map(s => {
+                        const dx = (0.5-s.sprite.origin[0])*s.width, dy = (0.5-s.sprite.origin[1])*s.height
+                        const x = s.cx-pose.x, y = s.cy-pose.y, c = Math.cos(s.angle), b = Math.sin(s.angle)
+                        return [Math.round(s.angle*180/Math.PI)%360, Math.round(c*x+b*y-dx), Math.round(c*y-b*x-dy)]
+                    })
+                })
+            }""", guns)
+            chain, laser = layers
+            self.assertEqual(len(chain), 6)
+            self.assertEqual(len(laser), 4)
+            self.assertEqual({a for a, _, _ in chain + laser}, {(angle + 90) % 360})
+            self.assertEqual({y for _, _, y in chain + laser}, {0})
+            self.assertEqual({x for _, x, _ in laser}, {0})
+            self.assertGreater(len({x for _, x, _ in chain}), 2)
+
     def test_turret_arc_crossing_zero_presets_and_cancel(self):
         p = self.page
         source = next(

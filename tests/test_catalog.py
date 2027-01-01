@@ -265,6 +265,25 @@ class CatalogTests(unittest.TestCase):
         self.assertFalse(glow["alphaBlend"] or glow["on"] or glow["castShadows"])
         self.assertEqual(glow["alpha"], 1)
 
+    def test_turret_layers_and_missing_mod_texture(self):
+        self.write(
+            "Content/items.xml",
+            """<Items><Item identifier="multi">
+                <Sprite texture="Content/image.png"/>
+                <Turret spinningbarreldistance="45">
+                    <SpinningBarrelSprite spriteamount="5" texture="Content/image.png"/>
+                    <ChargeSprite texture="Content/image.png" origin="-0.25,0.75"/>
+                    <ChargeSprite texture="Content/missing.png"/>
+                    <ChargeSprite texture="Content/image.png" origin="1.25,0.75"/>
+                </Turret>
+            </Item></Items>""",
+        )
+        catalog = Catalog(self.game)
+        turret = catalog.prefabs["multi"]["turret"]
+        self.assertEqual((len(turret["spinning"]), turret["spinningDistance"]), (5, 45))
+        self.assertEqual([s["origin"] for s in turret["charge"]], [[-0.25, 0.75], [1.25, 0.75]])
+        self.assertTrue(any("multi" in msg and "missing.png" in msg for msg in catalog.warnings))
+
     def test_turret_defaults_and_missing_saved_component(self):
         root = ET.Element("Submarine", name="炮塔")
         apply(root, self.catalog, [dict(op="add", identifier="beam", x=30, y=40)])

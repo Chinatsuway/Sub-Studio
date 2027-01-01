@@ -473,17 +473,22 @@ function parts(e, p, prefabs, contentsById, lights) {
 
   let turret
   if (p.turret) {
-    const t = component(e, 'Turret') || {}
+    const t = e.components?.find((c) => c.name.toLowerCase() === 'turret')
     turret = turretPose(e, p)
     const barrelAngle = turret.angle + Math.PI / 2
-    for (const s of [p.turret.rail, p.turret.barrel]) {
-      if (s) add(s, relDepth(s), turret.x, turret.y, barrelAngle, scale, scale, false, false)
+    // The editor previews an uncharged weapon. Charge offsets apply only while firing.
+    const { rail, barrel, charge, spinning: barrels } = p.turret
+    if (rail) add(rail, relDepth(rail), turret.x, turret.y, p.turret.railSpin ? 0 : barrelAngle, scale, scale, false, false)
+    if (barrel) add(barrel, relDepth(barrel), turret.x, turret.y, barrelAngle, scale, scale, false, false)
+    for (const s of charge ?? []) {
+      add(s, relDepth(s), turret.x, turret.y, barrelAngle, scale, scale, false, false)
     }
-    const barrels = p.turret.spinning || []
-    barrels.forEach((s, index) => {
+    const radius = Number(t?.loaded?.SpinningBarrelDistance ?? t?.attrs.SpinningBarrelDistance ??
+      t?.attrs.spinningbarreldistance ?? p.turret.spinningDistance ?? 0)
+    barrels?.forEach((s, index) => {
       const phase = index / barrels.length
-      const m = Math.abs(2 * phase - 1)
-      const distance = smoothStep(m) * Number(t.SpinningBarrelDistance ?? 0) * scale
+      const gray = 128 * Math.abs(((phase + 0.25) % 1) * 2 - 1)
+      const distance = smoothStep(Math.abs(2 * phase - 1)) * radius * scale
       const [rx, ry] = rotate(distance, 0, barrelAngle)
       add(
         s,
@@ -494,7 +499,8 @@ function parts(e, p, prefabs, contentsById, lights) {
         scale,
         scale,
         false,
-        false
+        false,
+        tint.map((value, i) => Math.round(lerp(value, i === 3 ? 255 : gray, 0.8)))
       )
     })
   }

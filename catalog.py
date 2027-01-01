@@ -918,12 +918,26 @@ class Catalog:
                     "launchWithoutProjectile": _yes(a.get("launchwithoutprojectile", "")),
                     "barrel": self._sprite(spec, _child(child, "barrelsprite")),
                     "rail": self._sprite(spec, _child(child, "railsprite")),
-                    "spinning": [
-                        s
-                        for e in child
-                        if e.tag.lower() == "spinningbarrelsprite" and (s := self._sprite(spec, e))
-                    ],
+                    "railSpin": _number(a.get("railspritespin")),
+                    "spinningDistance": _number(a.get("spinningbarreldistance")),
+                    "spinning": [],
+                    "charge": [],
                 }
+                for layer in child:
+                    kind = layer.tag.lower()
+                    if kind not in ("spinningbarrelsprite", "chargesprite"):
+                        continue
+                    sprite = self._sprite(spec, layer)
+                    if not sprite:
+                        continue
+                    if kind == "chargesprite":
+                        info["turret"]["charge"].append(sprite)
+                    else:
+                        count = int(_number(_fields(layer).get("spriteamount"), 1))
+                        if not 0 <= count <= 64:
+                            self.warnings.append(f"{info['identifier']} 的旋转炮管数量无效：{count}")
+                            continue
+                        info["turret"]["spinning"].extend([sprite] * count)
             elif tag == "wire":
                 wire = _child(child, "wiresprite")
                 if wire is None:
