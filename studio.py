@@ -344,7 +344,10 @@ class Studio:
                     known.add(pkg.casefold())
             if len(packages) > initial:
                 root.set("requiredcontentpackages", ", ".join(packages))
-        next_scene = Scene(target, catalog, scope=self.scope, marks=self.marks)
+        next_scene = Scene(
+            target, catalog, scope=self.scope, marks=self.marks,
+            previous=self.scene, changed=set(result["changed"]),
+        )
         describe_changes(self.scene, next_scene, result, self.root, root)
         if "generation" in result:
             from auto_layout import check_counts

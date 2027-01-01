@@ -175,6 +175,20 @@ class SurveyTests(unittest.TestCase):
         self.assertEqual(len(s.undo_list), 1)
         self.assertEqual(s.dispatch(dict(action="scene", main=True))["scope"], -1)
 
+    def test_edited_scene_matches_full_load_after_wire_and_component_changes(self):
+        s = self.studio
+        s._open(self.boat("Dugong").root, None, "import")
+        for op in (
+            dict(op="move", ids=[274], dx=16, dy=0),
+            dict(op="set", id=274, component="Pump", attrs={"MaxFlow": 720}),
+            dict(op="remove", ids=[274]),
+        ):
+            s.dispatch(dict(action="edit", revision=s.revision, session=s.session, operations=[op], dryRun=False))
+            fresh = Scene(s.root, s.catalog, marks=s.marks)
+            self.assertEqual(s.scene.data(), fresh.data())
+            self.assertEqual(s.scene.checks, fresh.checks)
+            self.assertEqual(s.scene.inspect(328, depth=2), fresh.inspect(328, depth=2))
+
     def test_preview_reports_implicit_changes_and_cascade(self):
         s = self.studio
         s._open(deepcopy(self.boat("Dugong").root), None, "import")

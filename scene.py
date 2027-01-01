@@ -338,7 +338,7 @@ def page(items, args):
 
 
 class Scene:
-    def __init__(self, root: ET.Element, catalog, *, embedded=True, scope=-1, marks=()):
+    def __init__(self, root: ET.Element, catalog, *, embedded=True, scope=-1, marks=(), previous=None, changed=()):
         self.root, self.catalog = root, catalog
         self.meta = metadata(root)
         self.kind = kind_of(root)
@@ -353,7 +353,8 @@ class Scene:
         self.types = Counter()
         self.endpoints = defaultdict(list)
         self.passages = defaultdict(list)
-        self._load()
+        self._local = {}
+        self._load(previous, changed)
         self._relate()
         self._diagnose()
         from blueprint_checks import check
@@ -404,89 +405,100 @@ class Scene:
     def issue(self, code, text, *ids, severity="warning", **details):
         self.issues.append(dict(code=code, text=text, ids=list(ids), severity=severity, **details))
 
-    def _load(self):
+    def _load(self, previous, changed):
+        reuse = previous._local if previous is not None and previous.catalog is self.catalog else {}
         for element in self.root:
             kind = element.tag
             if kind not in NAMES:
                 continue
-            attrs = element.attrib
-            values = {k.lower(): v for k, v in attrs.items()}
-            if "id" not in values:
+            raw_id = _get(element, "ID", None)
+            if raw_id is None:
                 self.issue("missing-id", f"{kind} 缺少 ID", severity="error", key=kind)
                 continue
-            id_ = int(values["id"])
+            id_ = int(raw_id)
             if id_ in self.elements:
                 raise ValueError(f"蓝图含重复 ID #{id_}，请先核对源文件。")
             self.elements[id_] = element
-            identifier = values.get("identifier", "").lower()
-            key = self.catalog.key(kind, identifier)
-            prefab = self.catalog.prefabs.get(key, {})
-            name = prefab.get("name") or values.get("name") or identifier or NAMES[kind]
-            rect = effective_rect(element, self.catalog)
-            if kind == "WayPoint":
-                name = SPAWN.get(values.get("spawn", "Path"), "路径点")
-                if values.get("job"):
-                    name += " · " + self.catalog.texts.get("jobname." + values["job"], values["job"])
-            if kind == "Hull":
-                room_key = values.get("roomname", "")
-                name = self.catalog.texts.get(room_key.lower(), room_key) or "未命名舱室"
-            layer = values.get("layer", "")
-            if layer:
-                self.layers[layer] += 1
-            info = dict(
-                id=id_,
-                kind=kind,
-                identifier=identifier,
-                key=key,
-                name=name,
-                rect=rect,
-                layer=layer,
-                attrs=attrs,
-                depth=float(values.get("spritedepth", prefab.get("depth", 0.5))),
-                package=prefab.get("package", ""),
-                links=links(element),
-                hidden=values.get("hiddeningame", "").lower() == "true",
-                disabled=values.get("isdisabled", "").lower() == "true",
-                components=components(element, self.catalog),
-            )
-            if kind == "Gap":
-                info["horizontal"] = (
-                    values["horizontal"].lower() == "true" if "horizontal" in values else rect[3] > rect[2]
-                )
-            if kind == "Item":
-                info.update(describe(element, self.catalog))
-                if prefab.get("pickable") and any(
-                    str(c.tag).lower() in {"holdable", "throwable", "meleeweapon"}
-                    and _get(c, "attached").lower() == "true"
-                    for c in element
-                ):
-                    info["attached"] = True
-                if prefab.get("monitorIcon") and values.get("noninteractable", "false").lower() != "true":
-                    condition = item_condition(values, self.catalog.definitions.get(key))
-                    info["monitorCondition"] = round(condition * 100, 4)
-                if ranges := device_ranges(element, prefab, self.catalog):
-                    info["ranges"] = ranges
-                box = element.find("CircuitBox")
-                if box is not None:
-                    labels = {
-                        e.get("name"): e.get("value")
-                        for e in box.findall("*/ConnectionLabelOverride")
-                        if e.get("value")
-                    }
-                    for pin in info["pins"]:
-                        if pin["name"] in labels:
-                            pin["customLabel"] = pin["label"] = labels[pin["name"]]
-                for pin in info["pins"]:
-                    for i, wire in enumerate(pin["wires"]):
-                        self.endpoints[wire].append(
-                            dict(id=id_, pin=pin["name"], end=pin["ends"][i], power=pin["power"])
-                        )
+            local = reuse.get(id_)
+            # Texture imports can replace a prefab in the same catalog.
+            if local is None or id_ in changed or local[0] is not self.catalog.prefabs.get(local[1]["key"]):
+                local = self._parse_entity(element, id_)
+            self._local[id_] = local
+            prefab, data = local
+            # _relate adds room, ownership and wire state only to the current scene's copy.
+            info = data.copy()
+            info["attrs"] = element.attrib
+            self.entities[id_] = info
+            self.types[kind] += 1
+            if info["layer"]:
+                self.layers[info["layer"]] += 1
             if kind == "Hull":
                 self.rooms.append(info)
             if kind in ("Item", "Structure") and not prefab:
-                self.issue("prefab", f"#{id_} 找不到 {name} 的定义，检查已启用的 Mod", id_)
-            self.entities[id_] = info
-            self.types[kind] += 1
+                self.issue("prefab", f"#{id_} 找不到 {info['name']} 的定义，检查已启用的 Mod", id_)
+            for pin in info.get("pins", ()):
+                for wire, end in zip(pin["wires"], pin["ends"]):
+                    self.endpoints[wire].append(dict(id=id_, pin=pin["name"], end=end, power=pin["power"]))
+
+    def _parse_entity(self, element, id_):
+        kind = element.tag
+        values = {k.lower(): v for k, v in element.attrib.items()}
+        identifier = values.get("identifier", "").lower()
+        key = self.catalog.key(kind, identifier)
+        definition = self.catalog.prefabs.get(key)
+        prefab = definition or {}
+        name = prefab.get("name") or values.get("name") or identifier or NAMES[kind]
+        rect = effective_rect(element, self.catalog)
+        if kind == "WayPoint":
+            name = SPAWN.get(values.get("spawn", "Path"), "路径点")
+            if values.get("job"):
+                name += " · " + self.catalog.texts.get("jobname." + values["job"], values["job"])
+        if kind == "Hull":
+            room_key = values.get("roomname", "")
+            name = self.catalog.texts.get(room_key.lower(), room_key) or "未命名舱室"
+        info = dict(
+            id=id_,
+            kind=kind,
+            identifier=identifier,
+            key=key,
+            name=name,
+            rect=rect,
+            layer=values.get("layer", ""),
+            depth=float(values.get("spritedepth", prefab.get("depth", 0.5))),
+            package=prefab.get("package", ""),
+            links=links(element),
+            hidden=values.get("hiddeningame", "").lower() == "true",
+            disabled=values.get("isdisabled", "").lower() == "true",
+            components=components(element, self.catalog),
+        )
+        if kind == "Gap":
+            info["horizontal"] = (
+                values["horizontal"].lower() == "true" if "horizontal" in values else rect[3] > rect[2]
+            )
+        if kind == "Item":
+            info.update(describe(element, self.catalog))
+            if prefab.get("pickable") and any(
+                str(c.tag).lower() in {"holdable", "throwable", "meleeweapon"}
+                and _get(c, "attached").lower() == "true"
+                for c in element
+            ):
+                info["attached"] = True
+            if prefab.get("monitorIcon") and values.get("noninteractable", "false").lower() != "true":
+                condition = item_condition(values, self.catalog.definitions.get(key))
+                info["monitorCondition"] = round(condition * 100, 4)
+            if ranges := device_ranges(element, prefab, self.catalog):
+                info["ranges"] = ranges
+            box = element.find("CircuitBox")
+            if box is not None:
+                labels = {
+                    e.get("name"): e.get("value")
+                    for e in box.findall("*/ConnectionLabelOverride")
+                    if e.get("value")
+                }
+                for pin in info["pins"]:
+                    if pin["name"] in labels:
+                        pin["customLabel"] = pin["label"] = labels[pin["name"]]
+        return definition, info
 
     def _relate(self):
         docking_ports = {s.get("linkedto") for s in self.root.findall("LinkedSubmarine")}

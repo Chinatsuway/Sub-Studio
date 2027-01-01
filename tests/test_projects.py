@@ -285,6 +285,24 @@ class ProjectTests(unittest.TestCase):
             self.assertEqual(wall.get("SpriteColor"), "0,64,255,128")
             self.assertEqual(wall.get("ModText"), "1;2")
 
+    def test_preview_and_commit_recompute_rooms_for_untouched_items(self):
+        root = new_design("主艇", "Player", "1.0", "Vanilla")
+        ET.SubElement(root, "Hull", ID="1", rect="0,100,100,100")
+        ET.SubElement(root, "Item", ID="2", identifier="custom", rect="10,90,20,20")
+        ET.SubElement(root, "Item", ID="3", identifier="custom", rect="210,90,20,20")
+        self.call("import", data=base64.b64encode(encode(root)).decode(), discard=True)
+        move = [dict(op="move", id=1, dx=200, dy=0)]
+
+        def occupants(scene):
+            return [e["id"] for e in scene["entities"] if e.get("room") == 1]
+
+        self.assertEqual(occupants(self.call("scene", operations=move)), [3])
+        self.assertEqual(occupants(self.call("scene")), [2])
+        self.call("edit", operations=move, dryRun=False)
+        self.call("edit", operations=[dict(op="meta", attrs={"description": "新位置"})], dryRun=False)
+        self.assertEqual(occupants(self.call("scene")), [3])
+        self.assertEqual(self.call("inspect", id=1)["items"][0]["occupants"], [3])
+
     def test_generation_in_empty_linked_sub_leaves_main_packages_unchanged(self):
         root = new_design("主艇", "Player", "1.0", "Vanilla")
         ET.SubElement(root, "LinkedSubmarine", name="附艇", dimensions="0,0", requiredcontentpackages="Vanilla, Extra")
