@@ -29,7 +29,9 @@ function round(view, value, free = false) {
   const step = free ? 1 : view.step
   return Math.round(value / step) * step
 }
-function inBox(e, rect, partial) {
+function inBox(view, e, rect, partial) {
+  if (!e.wire && (e.kind === 'Item' || e.kind === 'Structure'))
+    return view.art.inBox(e, view.prefabs[e.key], rect, partial)
   if (!intersects(rect, e.rect)) return false
   if (!e.wire) {
     const [x, y, w, h] = e.rect
@@ -212,12 +214,60 @@ export function gestures(app) {
     else if (p) app.place(key)
     else app.tool(key)
   }
+  const boxCount = $('#box-count')
+  function boxModifiers(ev) {
+    drag.crossing = app.crossing || ev.altKey
+    drag.keep = ev.shiftKey
+  }
+  function boxSelection(d) {
+    const ids = d.ids
+    ids.clear()
+    if (d.keep) for (const id of view.selection) ids.add(id)
+    for (const e of view.order) {
+      if (d.devices && !e.pins?.length) continue
+      if (view.selectable(e) && inBox(view, e, d.rect, d.crossing)) ids.add(e.id)
+    }
+    return ids
+  }
+  function drawBox(g, d, [x, y, w, h]) {
+    const ids = boxSelection(d)
+    g.save()
+    g.strokeStyle = '#7af2ff'
+    g.lineWidth = 2
+    for (const id of ids) {
+      const e = view.byId[id]
+      if (e.wire || (e.kind !== 'Item' && e.kind !== 'Structure')) {
+        g.save()
+        view.highlight(g, e, false)
+        g.restore()
+        continue
+      }
+      for (const part of view.art.shapes(e, view.prefabs[e.key])) {
+        if (!part.tint[3]) continue
+        g.save()
+        g.translate(...view.screen(part.cx, -part.cy))
+        g.rotate(part.angle)
+        const pw = part.width * view.zoom
+        const ph = part.height * view.zoom
+        g.strokeRect(-pw / 2, -ph / 2, pw, ph)
+        g.restore()
+      }
+    }
+    g.restore()
+    const size = `${Math.round(d.rect[2])} × ${Math.round(d.rect[3])}`
+    const label = `${d.crossing ? '交叉' : '包含'} · 将选中 ${ids.size} 个 · ${size}`
+    if (boxCount.value !== label) boxCount.value = label
+    boxCount.style.left = clamp(x + w / 2, 120, view.w - 120) + 'px'
+    boxCount.style.top = clamp(y + h + 19, 36, view.h - 22) + 'px'
+    boxCount.hidden = false
+  }
   function drawGuide(g) {
     let guides = drag?.guides
     if (drag?.rect) {
       const r = view.pixels(drag.rect)
       if (drag.type === 'place' && app.prefab) ghost(g, drag.rect)
       frame(g, r, true)
+      if (drag.type === 'box') return drawBox(g, drag, r)
       badge(
         g,
         clamp(r[0] + r[2] / 2, 92, view.w - 92),
@@ -323,6 +373,8 @@ export function gestures(app) {
   }
   function reset() {
     rightPress = null
+    view.marquee = null
+    boxCount.hidden = true
     if (drag?.handle?.arc) syncArcControls(view.byId[drag.id]?.turret?.limits)
     if (drag?.handle?.key.startsWith('range:') && drag.change)
       syncRangeControls(drag.change.operations[0], true)
@@ -500,13 +552,13 @@ export function gestures(app) {
         return
       }
       if (!e || box) {
-        drag = { ...d, type: 'box', keep: ev.shiftKey, devices }
+        drag = { ...d, type: 'box', keep: ev.shiftKey, devices, ids: new Set() }
         if (!devices && box && view.mode === 'wires' && view.selection.size === 1) {
           const wire = hits.find((item) => item.wire && view.selection.has(item.id))
           const change = wirePoint(view, wire, d.world0)
           if (change && !change.remove) drag.insert = { op: 'route', id: wire.id, nodes: change.nodes }
         }
-        if (!ev.shiftKey && !drag.insert) app.select([])
+        view.hover = null
         return
       }
       const ids = new Set(view.selection)
@@ -605,8 +657,12 @@ export function gestures(app) {
           break
         }
         case 'layout':
-        case 'box':
           drag.rect = between(drag.world0, pworld(ev)).map(Math.round)
+          break
+        case 'box':
+          drag.rect = between(drag.world0, pworld(ev))
+          boxModifiers(ev)
+          view.marquee = drag
           break
         case 'measure':
           measure = [drag.start, pointer.world]
@@ -705,11 +761,9 @@ export function gestures(app) {
         await insert(d.key, r, ev.shiftKey)
       } else if (d.type === 'box' && d.insert && !d.moved) {
         await app.edit([d.insert], '添加折点')
-      } else if (d.type === 'box' && d.rect) {
-        const hits = view.order.filter(
-          (e) => (!d.devices || e.pins?.length) && view.selectable(e) && inBox(e, d.rect, ev.altKey)
-        )
-        app.select([...(d.keep ? view.selection : []), ...hits.map((e) => e.id)])
+      } else if (d.type === 'box') {
+        if (d.rect) app.select([...boxSelection(d)])
+        else if (!d.keep) app.select([])
       } else if (d.type === 'resize' && d.rect) {
         const e = view.byId[d.id],
           p = app.catalog.prefabs[e.key]
@@ -792,6 +846,16 @@ export function gestures(app) {
         (ev.target.id === 'snap-settings' && [' ', 'Enter'].includes(ev.key))
       )
         return
+      if (drag?.type === 'box') {
+        if (ev.key === 'Escape') {
+          ev.preventDefault()
+          reset()
+        } else if (!ev.repeat && (ev.key === 'Alt' || ev.key === 'Shift')) {
+          boxModifiers(ev)
+          app.draw()
+        }
+        return
+      }
       if (ev.key === 'Alt' && !ev.repeat && cursor && (drag?.type === 'move' || app.prefab))
         pointerMove({ ...cursor, altKey: true })
       const menu = $('#popup')
@@ -966,6 +1030,10 @@ export function gestures(app) {
     })
   )
   window.addEventListener('keyup', (ev) => {
+    if (drag?.type === 'box' && (ev.key === 'Alt' || ev.key === 'Shift')) {
+      boxModifiers(ev)
+      app.draw()
+    }
     if (ev.key === 'Alt' && cursor && (drag?.type === 'move' || app.prefab))
       pointerMove({ ...cursor, altKey: false })
     if (ev.key === ' ') {

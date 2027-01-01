@@ -542,6 +542,127 @@ class EditorTests(unittest.TestCase):
         self.assertEqual(alpha.getpixel((435, 160)), 0)
         self.assertEqual(alpha.tobytes(), paint(transparent=True, lighting=False).getchannel("A").tobytes())
 
+    def marquee(self, start, end, expected, *modifiers):
+        p = self.page
+        before = self.state()
+        for key in modifiers:
+            p.keyboard.down(key)
+        p.mouse.move(*self.screen(start))
+        p.mouse.down()
+        p.mouse.move(*self.screen(end), steps=3)
+        p.locator("#box-count").wait_for()
+        p.evaluate("SubStudio.ready()")
+        preview = self.state()
+        self.assertEqual(preview["selected"], before["selected"])
+        ids = preview["marquee"]["ids"]
+        self.assertCountEqual(ids, expected)
+        self.assertIn(f"将选中 {len(ids)} 个", p.locator("#box-count").inner_text())
+        p.mouse.up()
+        for key in reversed(modifiers):
+            p.keyboard.up(key)
+        after = self.state()
+        self.assertEqual(after["selected"], ids)
+        self.assertEqual(after["revision"], before["revision"])
+        self.assertNotIn("marquee", after)
+        self.assertTrue(p.locator("#box-count").is_hidden())
+
+    def test_marquee_rendered_stack_and_crossing(self):
+        self.call("new", name="框选", kind="Player", discard=True)
+        *stack, cabinet, wrench = self.add_entities(
+            *(
+                dict(
+                    op="add", identifier="junctionbox", x=-140, y=80,
+                    attrs=dict(Rotation=90, SpriteDepth=i / 40),
+                )
+                for i in range(1, 33)
+            ),
+            dict(op="add", identifier="mediumwindowedsteelcabinet", x=80, y=100),
+            dict(op="add", identifier="wrench", x=90, y=80),
+        )
+        self.add_entities(dict(op="contain", id=wrench, container=cabinet, slot=0))
+        self.call("focus", ids=[], mode="design", rect=[-260, 200, 560, 400])
+        p = self.page
+        p.evaluate("SubStudio.ready()")
+        self.marquee([-64, 5], [-160, 67], stack, "Control")
+        self.marquee([-160, 67], [-64, 5], stack, "Control", "Shift")
+        self.marquee([70, 110], [180, -100], [*stack, cabinet], "Shift")
+        self.marquee([-159, 44], [-149, 28], [], "Control")
+        self.marquee([-159, 44], [-149, 28], stack, "Control", "Alt")
+        self.marquee([-121, 78], [-100, 70], [], "Control", "Alt")
+        toggle = p.get_by_role("button", name="交叉框选", exact=True)
+        toggle.click()
+        self.assertEqual(toggle.get_attribute("aria-pressed"), "true")
+        self.marquee([80, 100], [82, 97], [])
+        self.marquee([98, 82], [114, 72], [cabinet], "Control")
+        p.keyboard.down("Alt")
+        p.mouse.click(*self.screen([-112, 36]))
+        first = self.state()["selected"]
+        p.mouse.click(*self.screen([-112, 36]))
+        p.keyboard.up("Alt")
+        self.assertIn(first[0], stack)
+        self.assertIn(self.state()["selected"][0], stack)
+        self.assertNotEqual(self.state()["selected"], first)
+
+    def test_marquee_rotated_corner_and_flipped_alpha(self):
+        self.call("new", name="轮廓", kind="Player", discard=True)
+        box, cabinet = self.add_entities(
+            dict(op="add", identifier="junctionbox", x=-140, y=80, attrs=dict(Rotation=45)),
+            dict(
+                op="add", identifier="mediumwindowedsteelcabinet", x=10, y=200,
+                attrs=dict(Scale=1, flippedx=True),
+            ),
+        )
+        self.call("focus", ids=[], mode="design", rect=[-230, 240, 480, 480])
+        self.page.evaluate("SubStudio.ready()")
+        self.marquee([-158, 83], [-149, 74], [], "Control", "Alt")
+        self.marquee([-142, 17], [-134, 10], [box], "Control", "Alt")
+        x, y, w, h = self.inspect(cabinet)["rect"]
+        left, top = x + w / 2 - 84, y - h / 2 + 188.5
+        # The stock texture has an opaque left rim and a transparent right margin before flipping.
+        self.marquee([left + 9, top - 21], [left + 13, top - 28], [], "Control", "Alt")
+        self.marquee([left + 155, top - 21], [left + 159, top - 28], [cabinet], "Control", "Alt")
+
+    def test_marquee_modifiers_and_cancel(self):
+        p = self.page
+        a, b, wire = self.add_wired_devices()
+        self.call("focus", ids=[b], mode="wires", rect=[-300, 1250, 600, 500])
+        revision = self.state()["revision"]
+        for cancel in ("Escape", "pointercancel", "release", "new"):
+            p.keyboard.down("Control")
+            p.mouse.move(*self.screen([-120, 960]))
+            p.mouse.down()
+            p.mouse.move(*self.screen([-60, 920]))
+            badge = p.locator("#box-count")
+            badge.wait_for()
+            self.assertIn("包含 · 将选中 0 个", badge.inner_text())
+            p.keyboard.down("Alt")
+            badge.filter(has_text="交叉 · 将选中 1 个").wait_for()
+            self.assertEqual(self.state()["marquee"]["ids"], [wire])
+            p.keyboard.down("Shift")
+            badge.filter(has_text="交叉 · 将选中 2 个").wait_for()
+            self.assertCountEqual(self.state()["marquee"]["ids"], [b, wire])
+            if cancel == "Escape":
+                p.keyboard.press("Escape")
+            elif cancel == "pointercancel":
+                self.board.dispatch_event("pointercancel")
+            elif cancel == "release":
+                p.keyboard.up("Shift")
+            else:
+                revision = self.call("new", kind="Player", name="新蓝图", discard=True)["revision"]
+            p.mouse.up()
+            for key in ("Shift", "Alt", "Control"):
+                p.keyboard.up(key)
+            self.assertTrue(badge.is_hidden())
+            self.assertNotIn("marquee", self.state())
+            self.assertEqual(self.state()["revision"], revision)
+            if cancel == "release":
+                self.assertEqual(self.state()["selected"], [wire])
+                self.marquee([-115, 995], [-235, 1150], [a], "Control")
+                self.marquee([135, 930], [-170, 1070], [wire], "Control")
+                self.call("focus", ids=[b], mode="wires", rect=[-300, 1250, 600, 500])
+            else:
+                self.assertEqual(self.state()["selected"], [] if cancel == "new" else [b])
+
     def test_box_selection_and_locked_layers(self):
         p = self.page
         a, b, hull = self.add_entities(
@@ -558,8 +679,7 @@ class EditorTests(unittest.TestCase):
         self.assertEqual(self.state()["selected"], [b])
         p.locator('[data-lock="@Hidden"]').click()
         self.assertEqual(self.state()["selected"], [])
-        self.drag([-200, 1140], [210, 890])
-        self.assertEqual(self.state()["selected"], [])
+        self.marquee([-200, 1140], [210, 890], [])
         self.board.focus()
         p.keyboard.press("Control+a")
         self.assertFalse({a, b, hull}.intersection(self.state()["selected"]))
@@ -567,10 +687,10 @@ class EditorTests(unittest.TestCase):
         self.drag([-200, 1140], [210, 890])
         self.assertEqual(self.state()["selected"], [hull])
         p.locator('[data-lock="Test"]').click()
-        self.drag([-175, 1100], [20, 920], "Control")
-        self.assertEqual(self.state()["selected"], [a])
+        self.marquee([-175, 1100], [20, 920], [a], "Control")
         p.locator('[data-eye="@Item"]').click()
         self.assertEqual(self.state()["selected"], [])
+        self.marquee([-175, 1100], [20, 920], [], "Control")
         self.assertEqual(self.state()["revision"], revision)
 
     def test_rapid_nudges_and_history(self):
@@ -1285,8 +1405,7 @@ class EditorTests(unittest.TestCase):
         p = self.page
         self.board.focus()
         p.keyboard.press("c")
-        self.drag([-246, 1150], [260, 865], "Control")
-        self.assertCountEqual(self.state()["selected"], [a, b])
+        self.marquee([-246, 1150], [260, 865], [a, b], "Control")
         p.mouse.move(*self.screen([128, 800]))
         with self.edit():
             p.keyboard.press("Control+c")

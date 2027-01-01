@@ -95,6 +95,7 @@ const app = {
   left: 'parts',
   right: 'inspect',
   toolName: 'select',
+  crossing: false,
   prefab: null,
   busy: false,
   snap: true,
@@ -257,6 +258,9 @@ function chrome() {
     ' 个对象' +
     (view.selection.size ? '  ·  已选 ' + view.selection.size : '  ·  ' + view.rooms.length + ' 个舱室')
   $('#step').innerHTML = icon('grid-2x2', 14) + view.step + ' px'
+  const crossing = $('[data-action=crossing]')
+  crossing.classList.toggle('active', app.crossing)
+  crossing.setAttribute('aria-pressed', String(app.crossing))
   $('[data-action=grid]').classList.toggle('active', view.grid)
   $('[data-action=snap]').classList.toggle('active', app.snap)
   $('[data-action=snap]').setAttribute('aria-pressed', String(app.snap))
@@ -807,6 +811,7 @@ async function action(a, el) {
     view.dirty = true
     if (view.selection.size === 1 && app.right === 'inspect') renderRight()
   }
+  if (a === 'crossing') app.crossing = !app.crossing
   if (a === 'snap') app.snap = !app.snap
   if (a === 'grid') {
     view.grid = !view.grid
@@ -938,6 +943,13 @@ function events() {
         `${['Hull', 'wire', 'ruler'].includes(k) ? '<b></b>' : ''}<button data-tool="${k}" title="${title}${key ? ' (' + key + ')' : ''}" aria-label="${title}">${icon(ic)}</button>`
     )
     .join('')
+  const selectionHelp = 'Ctrl + 拖动从对象上框选 · Alt + 单击轮选重叠对象 · 按住 Alt 临时交叉框选'
+  const selectTool = $('[data-tool=select]')
+  selectTool.title += ' · ' + selectionHelp
+  selectTool.insertAdjacentHTML(
+    'afterend',
+    `<button data-action="crossing" aria-label="交叉框选" aria-pressed="false" title="交叉框选：碰到可见部分即可选中，关闭时需完整包含。${selectionHelp}">${icon('scan')}<span>交叉框选</span></button>`
+  )
   if (app.generate)
     $('[data-tool=WayPoint]').insertAdjacentHTML(
       'afterend',
@@ -1077,6 +1089,7 @@ function expose() {
         clipboard: app.scene.clipboard ? { ...app.scene.clipboard } : null,
         viewport: { x: r.x, y: r.y, w: r.width, h: r.height, devicePixelRatio },
         turretArc: arcInfo(view.turretArc, r.x, r.y),
+        ...(view.marquee ? { marquee: { ids: [...view.marquee.ids], crossing: view.marquee.crossing } } : {}),
         ...(view.transformed ? { transformOverlaps: view.transformed.overlaps } : {}),
         controls: view.controlHandles.map(({ key, title, pt }) => ({
           key,

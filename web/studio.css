@@ -607,6 +607,20 @@ main {
 #tools {
   justify-content: center;
 }
+#tools [data-action='crossing'] {
+  width: auto;
+  gap: 5px;
+  padding: 0 7px;
+  font-size: 13px;
+}
+@container toolbar (max-width: 670px) {
+  #tools [data-action='crossing'] {
+    padding: 0 5px;
+  }
+  #tools [data-action='crossing'] span {
+    display: none;
+  }
+}
 #tools button.active .icon {
   animation: tool-set 0.37s var(--ease-spring);
 }
@@ -681,6 +695,16 @@ main {
   #stage #view-menu {
     bottom: 54px;
   }
+}
+#box-count {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  background: #ffcc00;
+  color: #141418;
+  padding: 4px 8px;
+  font: bold 12px var(--mono);
+  white-space: nowrap;
+  pointer-events: none;
 }
 #hint {
   position: absolute;

@@ -627,6 +627,80 @@ function mod(n, size) {
   return ((n % size) + size) % size
 }
 
+// Keep one byte per source pixel, shared by instances and released with the loaded texture.
+function spriteAlpha(entry, sprite) {
+  const masks = (entry.masks ??= new WeakMap())
+  const cached = masks.get(sprite)
+  if (cached) return cached
+  const [x, y, w, h] = sprite.src
+  const ctx = canvas(w, h).getContext('2d', { willReadFrequently: true })
+  ctx.drawImage(entry.image, x, y, w, h, 0, 0, w, h)
+  const pixels = ctx.getImageData(0, 0, w, h).data
+  const alpha = new Uint8Array(w * h)
+  for (let i = 0; i < alpha.length; i++) alpha[i] = pixels[4 * i + 3]
+  masks.set(sprite, alpha)
+  return alpha
+}
+
+function crossesPart(part, images, [x, y, w, h]) {
+  const dx = x + w / 2 - part.cx
+  const dy = -y + h / 2 - part.cy
+  const c = Math.cos(part.angle)
+  const s = Math.sin(part.angle)
+  const fx = part.flipX ? -1 : 1
+  const fy = part.flipY ? -1 : 1
+  // Project the marquee onto the sprite axes before touching any texture pixels.
+  const u = part.width / 2 + fx * (dx * c + dy * s)
+  const v = part.height / 2 + fy * (dy * c - dx * s)
+  const du = (w * Math.abs(c) + h * Math.abs(s)) / 2
+  const dv = (w * Math.abs(s) + h * Math.abs(c)) / 2
+  const left = Math.max(0, u - du)
+  const right = Math.min(part.width, u + du)
+  const top = Math.max(0, v - dv)
+  const bottom = Math.min(part.height, v + dv)
+  if (left > right || top > bottom) return false
+  const sprite = part.sprite
+  const entry = sprite && images.get(sprite.texture)
+  if (!entry?.image) return true
+  const [, , sw, sh] = sprite.src
+  if (!(sw > 0 && sh > 0)) return true
+  const [sx, sy, ox, oy] = part.tile ?? [part.width / sw, part.height / sh, 0, 0]
+  const alpha = spriteAlpha(entry, sprite)
+  const first = Math.max(Math.floor(-oy / sy), Math.ceil((top - oy) / sy) - 1)
+  let last = Math.min(Math.ceil((part.height - oy) / sy) - 1, Math.floor((bottom - oy) / sy))
+  if (!part.angle) last = Math.min(last, first + sh - 1)
+  for (let j = first; j <= last; j++) {
+    let lo = left
+    let hi = right
+    if (part.angle) {
+      // Clip each sprite row against both canvas axes, not the rotated bounding box.
+      const t = Math.max(top, oy + j * sy)
+      const b = Math.min(bottom, oy + (j + 1) * sy)
+      const mid = fy * (t + b - part.height) / 2
+      if (Math.abs(c) > 1e-10) {
+        const center = part.width / 2 + fx * (dx + mid * s) / c
+        const radius = (w + (b - t) * Math.abs(s)) / (2 * Math.abs(c))
+        lo = Math.max(lo, center - radius)
+        hi = Math.min(hi, center + radius)
+      }
+      if (Math.abs(s) > 1e-10) {
+        const center = part.width / 2 + fx * (dy - mid * c) / s
+        const radius = (h + (b - t) * Math.abs(c)) / (2 * Math.abs(s))
+        lo = Math.max(lo, center - radius)
+        hi = Math.min(hi, center + radius)
+      }
+      if (lo > hi) continue
+    }
+    const start = Math.max(Math.floor(-ox / sx), Math.ceil((lo - ox) / sx) - 1)
+    const end = Math.min(Math.ceil((part.width - ox) / sx) - 1, Math.floor((hi - ox) / sx), start + sw - 1)
+    const row = mod(j, sh) * sw
+    for (let i = start; i <= end; i++) {
+      if (alpha[row + mod(i, sw)] > 8) return true
+    }
+  }
+  return false
+}
+
 function crop(image, sprite, tint, divisor) {
   const [x, y, w, h] = sprite.src
   const tile = canvas(Math.ceil(w / divisor), Math.ceil(h / divisor))
@@ -871,6 +945,22 @@ export class Art {
 
   bounds(e, prefab) {
     return boundsOf(this.shapes(e, prefab), e.rect)
+  }
+
+  inBox(e, prefab, rect, crossing) {
+    const [x, y, w, h] = rect
+    let visible = false
+    for (const part of this.shapes(e, prefab)) {
+      if (!(part.tint[3] > 0 && part.width > 0 && part.height > 0)) continue
+      visible = true
+      if (!crossing) {
+        if (part.left < x || part.right > x + w || part.top < -y || part.bottom > h - y) return false
+        continue
+      }
+      if (part.right < x || part.left > x + w || part.bottom < -y || part.top > h - y) continue
+      if (crossesPart(part, this.images, rect)) return true
+    }
+    return visible && !crossing
   }
 
   hit(e, prefab, x, y, tolerance = 0) {

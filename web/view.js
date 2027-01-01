@@ -827,7 +827,7 @@ export class View {
       this.guide(g, this)
       return this.drawRulers(g)
     }
-    if (this.mode === 'clean') return this.drawCheck(g)
+    if (this.mode === 'clean' && !this.marquee) return this.drawCheck(g)
     if (this.draftScene) {
       this.draftGuide(g, this)
       return this.drawRulers(g)
@@ -839,6 +839,10 @@ export class View {
     }
     this.overlays(g)
     this.analysis?.draw(g, this)
+    if (this.marquee) {
+      this.guide(g, this)
+      return this.drawRulers(g)
+    }
     if (
       this.selection.size === 1 &&
       this.allowGuides !== false &&
