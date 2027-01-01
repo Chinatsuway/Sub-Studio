@@ -6,6 +6,8 @@ from itertools import groupby
 from math import cos, dist, floor, isfinite, radians, sin
 from xml.etree import ElementTree as ET
 
+from PIL import ImageColor
+
 from blueprint import validate_name
 from catalog import _vector, item_lights
 
@@ -493,7 +495,8 @@ _EDITABLE = {
     ),
     "colorcomponent": dict(UseHSV="false"),
     "itemlabel": dict(
-        Text="", IgnoreLocalization="false", TextColor="0,0,0,255", TextScale="1", Scrollable="false"
+        Text="", IgnoreLocalization="false", TextColor="0,0,0,255", TextScale="1", Scrollable="false",
+        ScrollSpeed="20",
     ),
     "terminal": dict(WelcomeMessage="", TextColor="50,205,50,255", LineStartSymbol="> ", Readonly="false"),
     "lightcomponent": dict(
@@ -891,6 +894,171 @@ def _changes_prefab_value(element, definition, field, value):
     return not _equal_value(field, value, _get(element, field, default))
 
 
+_SHIP_LIMITS = {
+    "tier": ("级别", 1, 3),
+    "recommendedcrewsizemin": ("最少船员", 1, 128),
+    "recommendedcrewsizemax": ("最多船员", 1, 128),
+    "minreputationtobuy": ("最低声望", 0, 100),
+}
+_META_INTEGERS = {
+    **_SHIP_LIMITS,
+    "cargocapacity": ("货物容量", -2147483648, 2147483647),
+    "price": ("售价", 0, 999999),
+    "maxcount": ("数量上限", -2147483648, 2147483647),
+    "reward": ("报酬", -2147483648, 2147483647),
+}
+_COLOR_FIELDS = {
+    "item": {"spritecolor", "inventoryiconcolor", "containercolor"},
+    "structure": {"spritecolor"},
+    "hull": {"ambientlight"},
+    "lightcomponent": {"lightcolor"},
+    "itemlabel": {"textcolor"},
+    "terminal": {"textcolor"},
+    "turret": {"hudtint"},
+    "electricaldischarger": {"electricitycolor1", "electricitycolor2", "sparkparticlecolormultiplier"},
+    "growable": {
+        "flowertint", "leaftint", "vinetint", "deadtint", "toodrycolor", "overwateredcolor",
+        "underfertilizedcolor", "overfertilizedcolor",
+    },
+}
+_COLOR_NAMES = {name for name in ImageColor.colormap if "grey" not in name and name != "rebeccapurple"}
+_COLOR_NAMES.update(("transparent", "transparentblack", "monogameorange"))
+_DECIMAL = re.compile(r"[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+
+
+def _valid_color(value):
+    if isinstance(value, str):
+        if "," not in value:
+            value = value.strip().lower()
+            if match := re.fullmatch(r"\{r:([0-9]{1,3}) g:([0-9]{1,3}) b:([0-9]{1,3}) a:([0-9]{1,3})\}", value):
+                return all(int(channel) <= 255 for channel in match.groups())
+            return value in _COLOR_NAMES or bool(re.fullmatch(r"#[0-9a-f]{1,8}|(?:gui|faction)\.[^\s,]+", value))
+        value = value.split(",")
+    if not isinstance(value, list) or len(value) not in (3, 4):
+        return False
+    parts = [str(v).strip() for v in value]
+    if not all(_DECIMAL.fullmatch(v) for v in parts):
+        return False
+    channels = [float(v) for v in parts]
+    return all(0 <= n <= 1 for n in channels) or all(0 <= n <= 255 and n.is_integer() for n in channels)
+
+
+def _numeric_fields():
+    integers = set("""
+        aimaxactiveprojectiles amounttofabricate channel flowerquantity maximumamount maximumamountinarea
+        maximumvines maxoutputlength maxvaluelength minimumplantersize qualitylevel selectedconnection
+        shotsperburst vinetilesize
+    """.split())
+    numbers = set("""
+        availablefuel barrelrotation baseflowerscale basehealth baseleafscale blinkfrequency cameraaimoffset
+        charge childarcvariance childarcvarianceacrossstructures clampmax clampmin closingspeed
+        correctturbineoutput crewarearadius currentwater currpowerconsumption deconstructionspeed delay
+        delaybetweenbursts deteriorationspeed dischargeduration dockingassistthreshold drynessdamage
+        dualwieldaccuracypenalty dualwieldreloadtimepenaltymultiplier efficiency equiprotationdegrees
+        equiprotationduration exponent fabricationspeed fertilizer fertilizerusedpervine firedelay fireprobability
+        firevulnerability fissionrate fixdurationhighskill fixdurationlowskill flicker flickerspeed flowpercentage
+        force frequency fuelconsumptionrate growthinterval health healthpervine height infoareawidth launchimpulse
+        leafprobability lightspritescale load mainarcvariance maxchargetime maxdeteriorationdelay maxflow
+        maxflowerrotation maxflowerscale maxforce maximumamountrangepadding maxleafrotation maxleafscale
+        maxoutput maxpower maxrechargespeed maxstressdeteriorationmultiplier maxvelocity meltdowndelay
+        minchatmessageinterval mindeteriorationcondition mindeteriorationdelay minflowerrotation minflowerscale
+        minimumvelocity minleafrotation minleafscale minsabotagecondition minvoltage modulus mutationprobability
+        neutralballastlevel notenoughlightdamage notenoughlightthreshold openingspeed optimalhealthrecovery
+        overfertilizeddamage overfertilizedthreshold overloadvoltage overwaterdamage overwaterthreshold
+        oxygenpervine penetration pickingtime plantlight powerconsumption productinterval productspawnchance
+        pulseamount pulsefrequency radius randomaimamount randomaimmaxtime randomaimmintime range
+        rangemultiplierinwalls rangex rangey raycastrange rechargespeed rechargewarningindicatorhigh
+        rechargewarningindicatorlow recoildistance recoiltime reload repairthreshold requiredvinepercentageforproducts
+        retractiondelay retractiondurationmultiplier rotationspeedhighskill rotationspeedlowskill
+        sabotagedeteriorationduration salinity salinityeffect saltabsorption scrollspeed seedspawnchance
+        skillrequirementmultiplier sparkparticleinterval sparkparticlelifetime spawnarearadius spinningbarreldistance
+        spread springdampinghighskill springdampinglowskill springstiffnesshighskill springstiffnesslowskill
+        spritedepthwhendropped stressdeteriorationdecreasespeed stressdeteriorationincreasespeed
+        stressdeteriorationthreshold stuck targetfissionrate targetturbineoutput targetwaterlevel temperature
+        textscale timeframe togglecooldown toodrythreshold toomuchlightdamage toomuchlightthreshold turbineoutput
+        underfertilizeddamage underfertilizedthreshold updateinterval vinescale voltage waterusedpervine
+        weapondamagemodifier width
+    """.split())
+    fields = {}
+    for kind, prefab in _PREFAB_FIELDS.items():
+        keys = prefab.union(k.lower() for k in _COMPONENT_DEFAULTS.get(kind, ()))
+        keys.update(_COMPONENT_EXTRAS.get(kind, "").lower().split())
+        fields[kind] = dict.fromkeys(keys & numbers, float) | dict.fromkeys(keys & integers, int)
+    fields["itemcontainer"].update(capacity=int, extrastacksize=int)
+    fields["powercontainer"]["capacity"] = float
+    fields["item"] = dict.fromkeys(
+        "condition impacttolerance impactdamage impactdamageprobability offsetonselectedmultiplier "
+        "healthmultiplier maxrepairconditionmultiplier".split(), float
+    )
+    fields["item"]["prostheticswappableindex"] = int
+    fields["structure"] = {"maxhealth": float, "crushdepth": float}
+    fields["hull"] = {"water": float, "oxygen": float}
+    fields["section"] = {"damage": float}
+    return fields
+
+
+_NUMERIC_FIELDS = _numeric_fields()
+
+
+def _validate_property(kind, key, value):
+    field = key.lower()
+    if kind in ("submarine", "linkedsubmarine"):
+        if field not in _META_INTEGERS:
+            return
+        label, low, high = _META_INTEGERS[field]
+        number_type = int
+    elif field in _COLOR_FIELDS.get(kind, ()):
+        if not _valid_color(value):
+            label = "贴图颜色" if field == "spritecolor" else key
+            raise ValueError(f"{label} 需要 RGB 或 RGBA（0–255 整数或 0–1 小数）、十六进制颜色或颜色名")
+        return
+    else:
+        fields = _NUMERIC_FIELDS.get(kind)
+        if not fields or field not in fields:
+            return
+        number_type = fields[field]
+        label, low, high = key, -2147483648, 2147483647
+        if field == "qualitylevel":
+            low, high = 0, 3
+        elif field == "shotsperburst":
+            low, high = 1, 100
+        elif field in ("maximumamount", "maximumamountinarea"):
+            low = 0
+    if number_type is int:
+        if isinstance(value, str) and not re.fullmatch(r"[+-]?[0-9]+", value.strip()):
+            raise ValueError(f"{label} 需要整数")
+        if not low <= _integer(value, label) <= high:
+            raise ValueError(f"{label} 应在 {low} 至 {high} 之间")
+    else:
+        if isinstance(value, str) and not _DECIMAL.fullmatch(value.strip()):
+            raise ValueError(f"{label} 需要有效数字")
+        if abs(_number(value, label)) > 3.4028235e38:
+            raise ValueError(f"{label} 超出游戏浮点数范围")
+
+
+def _validate_properties(root):
+    def check(node, entity):
+        if not isinstance(node.tag, str):
+            return
+        kind = node.tag.lower()
+        try:
+            for key, value in node.attrib.items():
+                _validate_property(kind, key, value)
+        except ValueError as exc:
+            owner = f" #{_get(entity, 'ID')} {node.tag}" if entity is not root else ""
+            raise ValueError(f"请先修正「{root.get('name', '')}」{owner} 的属性：{exc}") from None
+
+    check(root, root)
+    for entity in root:
+        if entity.tag == "LinkedSubmarine":
+            _validate_properties(entity)
+        elif entity.tag in _ENTITY_FIELDS:
+            check(entity, entity)
+            if entity.tag in ("Item", "Structure"):
+                for component in entity:
+                    check(component, entity)
+
+
 def _attrs(element, values, *, meta=False, definition=None):
     if not isinstance(values, dict):
         raise ValueError("attrs 应为属性名和值组成的对象")
@@ -910,6 +1078,7 @@ def _attrs(element, values, *, meta=False, definition=None):
             or (element.tag.lower() == "controller" and field == "permanentsaveid")
         ):
             raise ValueError(f"{key} 为标识或引用字段，请使用对应的编辑操作")
+        _validate_property(element.tag.lower(), key, value)
         if isinstance(value, bool):
             value = str(value).lower()
         elif isinstance(value, list):
@@ -976,10 +1145,7 @@ def _attrs(element, values, *, meta=False, definition=None):
                 raise ValueError("信号延迟应在 0 至 60 秒之间")
             value = str(delay)
         elif element.tag.lower() == "turret" and field == "shotsperburst":
-            count = _integer(value, "每轮连发数")
-            if not 1 <= count <= 100:
-                raise ValueError("每轮连发数应在 1 至 100 之间")
-            value = str(count)
+            value = str(int(value))
         elif _FIELD_NAMES.get(field) in _FIRING.get(element.tag.lower(), {}):
             seconds = _number(value, key)
             if seconds < 0:
@@ -1223,33 +1389,29 @@ class Clipboard:
     packages: tuple[str, ...]
 
 
+def _geometry_only(operations):
+    return all(isinstance(op, dict) and op.get("op") in ("move", "transform") for op in operations)
+
+
 class _Batch:
-    def __init__(self, root, catalog, clipboard=None):
+    def __init__(self, root, catalog, clipboard=None, *, copy_on_write=False, reserve_ids=True):
         self.root = root
         self.catalog = catalog
         self.clipboard = clipboard
         self.pasted = []
         self.entities = {}
-        for e in root:
+        self.circuit_owners = {}
+        self._shared = {}
+        for i, e in enumerate(root):
+            if copy_on_write:
+                self._shared[e] = i
             if raw := _get(e, "ID"):
                 n = int(raw)
                 if n in self.entities:
                     raise ValueError(f"蓝图存在重复 ID {n}")
-                self.entities[n] = e
-        self.next_id = max(self.entities, default=0) + 1
-        self.used = set(self.entities)
-        if root.tag == "LinkedSubmarine":
-            self.used.add(int(_get(root, "originalmyport", 0)))
-
-        def reserve(n):
-            self.used.add(n)
-            return n
-
-        self.circuit_owners = {}
-        for e in root:
-            _map_references(e, reserve)
-            if (box := _child(e, "circuitbox")) is not None:
-                self.circuit_owners.update((n, box) for n in _contents(e))
+                self._index(n, e)
+        if reserve_ids:
+            self._reserve_ids()
         self.created = []
         self.changed = set()
         self.override_changes = set()
@@ -1258,6 +1420,37 @@ class _Batch:
         self.generation = None
         self.arrangements = []
         self.circuit_layouts = []
+
+    def _index(self, n, element):
+        self.entities[n] = element
+        if element.tag == "Item" and _child(element, "circuitbox") is not None:
+            self.circuit_owners.update((child, n) for child in _contents(element))
+
+    def _detach(self, element):
+        index = self._shared.pop(element, None)
+        if index is None:
+            return element
+        clone = deepcopy(element)
+        self.root[index] = clone
+        if raw := _get(clone, "ID"):
+            self.entities[int(raw)] = clone
+        return clone
+
+    def _writable(self, n):
+        return self._detach(self.entities[n])
+
+    def _reserve_ids(self):
+        self.next_id = max(self.entities, default=0) + 1
+        self.used = set(self.entities)
+        if self.root.tag == "LinkedSubmarine":
+            self.used.add(int(_get(self.root, "originalmyport", 0)))
+
+        def reserve(n):
+            self.used.add(n)
+            return n
+
+        for e in self.root:
+            _map_references(e, reserve)
 
     def _allocate(self):
         for _ in range(MAX_ID):
@@ -1286,7 +1479,7 @@ class _Batch:
 
     def _register(self, n, element):
         _set(element, "ID", n)
-        self.entities[n] = element
+        self._index(n, element)
         self.root.append(element)
         self.created.append(n)
         return n
@@ -1453,7 +1646,7 @@ class _Batch:
                 point = nodes[-1 if end else 0]
                 point[0] += dx
                 point[1] += dy
-            _write_nodes(wire, nodes)
+            _write_nodes(_child(self._writable(wid), "wire"), nodes)
             self.changed.add(wid)
 
     def move(self, op):
@@ -1461,7 +1654,7 @@ class _Batch:
         moved = set(self._expand(self._selection(op)))
         self._shift_wires(moved, dx, dy)
         for n in moved:
-            _translate(self.entities[n], dx, dy)
+            _translate(self._writable(n), dx, dy)
             self.changed.add(n)
 
     def _instance(self, e, name, index=0):
@@ -1558,9 +1751,10 @@ class _Batch:
                 self.set(dict(fields, id=target), move_dependents=move_dependents)
             return
         n = self._resolve(op["id"])
-        e = self.entities[n]
-        if _get(self.circuit_owners.get(n), "locked").lower() == "true":
+        owner = self.circuit_owners.get(n)
+        if owner is not None and _get(_child(self.entities[owner], "circuitbox"), "locked").lower() == "true":
             raise ValueError(f"#{n} 所在的电路盒已锁定")
+        e = self._writable(n)
         definition = _definition(e, self.catalog) if e.tag in {"Item", "Structure"} else None
         if "component" in op:
             index = _integer(op.get("index", 0), "组件下标")
@@ -1612,10 +1806,10 @@ class _Batch:
                 if (x, y) != (nx, ny):
                     self.move({"ids": [n], "dx": nx - x, "dy": ny - y})
                 if gap is not None and old[2:] != new[2:]:
-                    _attrs(self.entities[gap], {"rect": new})
+                    _attrs(self._writable(gap), {"rect": new})
                     self.changed.add(gap)
             if gap is not None and _get(e, "Layer") != _get(proposed, "Layer"):
-                _set(self.entities[gap], "Layer", _get(proposed, "Layer"))
+                _set(self._writable(gap), "Layer", _get(proposed, "Layer"))
                 self.changed.add(gap)
             e.attrib.update(proposed.attrib)
         if sync and e.tag == "Item":
@@ -1631,7 +1825,7 @@ class _Batch:
 
     def skin(self, op):
         n = self._resolve(op["id"])
-        entity = self.entities[n]
+        entity = self._writable(n)
         if entity.tag not in ("Item", "Structure"):
             raise ValueError("只有物品和结构可更换贴图")
         old_key = self.catalog.key(entity.tag, _get(entity, "identifier"))
@@ -1674,7 +1868,7 @@ class _Batch:
         return n, index, pin
 
     def _saved_pin(self, n, index):
-        e = self.entities[n]
+        e = self._writable(n)
         panel = self._instance(e, "ConnectionPanel")
         saved = _children(panel, "input", "output")
         if index >= len(saved):
@@ -1723,7 +1917,7 @@ class _Batch:
         if any(n in parents for n in (wire, a, b)):
             raise ValueError("请先从容器中取出设备和电线再接线")
 
-        panel = _child(self.entities[a], "connectionpanel")
+        panel = _child(self._writable(a), "connectionpanel")
         old = _children(panel, "input", "output")[start]
         moving = _children(old, "link")[source["wires"].index(wire)]
         other, fixed = None, None
@@ -1763,9 +1957,13 @@ class _Batch:
             nodes[-1 if index else 0] = point
             if len(nodes) == 2 and nodes[0] == nodes[1]:
                 nodes.pop()
-            _write_nodes(_child(element, "wire"), nodes)
+            _write_nodes(_child(self._writable(wire), "wire"), nodes)
             self.changed.add(wire)
         if other is not None and not opposite:
+            panel = _child(self._writable(fixed), "connectionpanel")
+            other = next(
+                link for _, link in _panel_links(panel) if link is not moving and int(_get(link, "w", 0)) == wire
+            )
             _set(other, "i", 1 - index)
             self.changed.add(fixed)
         _set(moving, "i", index)
@@ -1778,7 +1976,7 @@ class _Batch:
         if not any(k in op for k in ("nodes","via","attrs","wireAttrs")):
             raise ValueError("请指定电线节点、折点或线路属性")
         for n in self._selection(op):
-            element = self.entities[n]
+            element = self._writable(n)
             wire = _child(element, "wire")
             if wire is None:
                 raise ValueError(f"#{n} 不是电线")
@@ -1814,7 +2012,7 @@ class _Batch:
             else:
                 raise ValueError("路径点可关联其他路径点、梯子或间隙")
             if not remove or _get(ea, field) == str(b):
-                _set(ea, field, None if remove else b)
+                _set(self._writable(a), field, None if remove else b)
                 self.changed.add(a)
             return
         if ea.tag == eb.tag and ea.tag in {"WayPoint", "Hull", "Item"}:
@@ -1832,7 +2030,7 @@ class _Batch:
                 targets.append(dst)
             else:
                 continue
-            _write_links(e, targets)
+            _write_links(self._writable(src), targets)
             self.changed.add(src)
 
     def _parents(self):
@@ -1915,7 +2113,7 @@ class _Batch:
 
     def _put(self, place, children):
         dest = place["container"]
-        container = self.entities[dest]
+        container = self._writable(dest)
         target = self._instance(container, "ItemContainer", place["index"])
         slots = _slots(target)
         slots.extend([] for _ in range(place["capacity"] - len(slots)))
@@ -1923,7 +2121,7 @@ class _Batch:
         _write_slots(target, slots)
         self.changed.add(dest)
         for child in children:
-            holdable = _child(self.entities[child], "holdable")
+            holdable = _child(self._writable(child), "holdable")
             if _get(holdable, "attached").lower() == "true":
                 _set(holdable, "Attached", "false")
         x, y = _center(effective_rect(self.entities[children[0]], self.catalog))
@@ -1952,7 +2150,7 @@ class _Batch:
             if not place["remaining"]:
                 raise ValueError(f"第 {place['slot'] + 1} 个槽位的物品已达到堆叠上限 {place['limit']}")
         if owner is not None:
-            for source in _children(self.entities[owner], "itemcontainer"):
+            for source in _children(self._writable(owner), "itemcontainer"):
                 slots = _slots(source)
                 if any(child in stack for stack in slots):
                     _write_slots(source, [[v for v in stack if v != child] for stack in slots])
@@ -1987,7 +2185,20 @@ class _Batch:
         def keep(ref):
             return None if ref in targets else ref
 
-        for e in self.root:
+        def probe(ref):
+            nonlocal affected
+            if ref in targets:
+                affected = True
+            return ref
+
+        for i, e in enumerate(self.root):
+            if e in self._shared:
+                self._shared[e] = i
+                affected = False
+                _map_references(e, probe)
+                if not affected:
+                    continue
+                e = self._detach(e)
             if _map_references(e, keep) and _get(e, "ID"):
                 self.changed.add(int(_get(e, "ID")))
 
@@ -2119,10 +2330,12 @@ def copy_selection(root: ET.Element, catalog, ids: list[int]) -> Clipboard:
     return Clipboard(copies, selected, anchor, external, tuple(dict.fromkeys(packages)))
 
 
-def apply(root: ET.Element, catalog, operations: list[dict], *, clipboard: Clipboard | None = None) -> dict:
+def apply(
+    root: ET.Element, catalog, operations: list[dict], *, clipboard: Clipboard | None = None, copy_on_write=False
+) -> dict:
     if not isinstance(operations, list) or not operations:
         raise ValueError("请提供非空的编辑操作列表")
-    batch = _Batch(root, catalog, clipboard)
+    batch = _Batch(root, catalog, clipboard, copy_on_write=copy_on_write, reserve_ids=not _geometry_only(operations))
     for index, op in enumerate(operations, 1):
         if not isinstance(op, dict) or not isinstance(op.get("op"), str) or op["op"] not in _OPERATIONS:
             raise ValueError(f"第 {index} 步未指定有效的编辑操作")

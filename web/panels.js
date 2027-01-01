@@ -3,7 +3,7 @@ import { analysisPane, selectionTools } from './design-inspect.js'
 import { arrangementTools } from './arrange.js'
 import { routeValid } from './wiring.js'
 import { connections, renderDevice, initDevice, terminal, canOpenDevice, instrumentKind } from './devices.js'
-import { field, coordinate, controlEvents } from './controls.js'
+import { field, coordinate, controlEvents, rotationFields } from './controls.js'
 import { propertyName, componentName } from './zh.js'
 import { inventorySlots, dragInventory } from './inventory.js'
 import {
@@ -29,8 +29,9 @@ import {
   tipEvent,
 } from './ui.js'
 import { call } from './client.js'
-import { Art, color, lightSettings, storedRect } from './art.js'
-import { arcOperation, limitsAt } from './turret.js'
+import { Art, color, lightSettings, rotationOf, storedRect, variableAppearance } from './art.js'
+import { angleDelta, arcOperation, limitsAt } from './turret.js'
+import { degrees, previewSelection } from './transform.js'
 import { clamp } from './math.js'
 
 const common =
@@ -118,7 +119,7 @@ export function initializePanels(editor) {
     const p = getPref(node.dataset.prefab)
     tipEvent(
       node,
-      `<strong>${esc(p.name)}</strong>${esc(p.sourceName || '')}<code>${esc(p.identifier)}</code>${p.description ? '<p>' + esc(p.description.slice(0, 120)) + '</p>' : ''}${p.width} × ${p.height} px · ${esc(category[p.category] || p.category)}<small>${esc(p.custom ? '自定义贴图' : p.package)}</small>`
+      `<strong>${esc(p.name)}</strong>${esc(p.sourceName || '')}<code>${esc(p.identifier)}</code>${p.description ? '<p>' + esc(p.description.slice(0, 120)) + '</p>' : ''}${p.width} × ${p.height} px · ${esc(category[p.category] || p.category)}${variableAppearance(p) ? ' · 随机装饰' : ''}<small>${esc(p.custom ? '自定义贴图' : p.package)}</small>`
     )
   })
   left.addEventListener('pointerout', (ev) => {
@@ -127,8 +128,21 @@ export function initializePanels(editor) {
   })
   installPropertyHints()
   controlEvents(right)
-  right.addEventListener('input', (ev) => {
-    if (ev.target.matches('[data-light-level]')) previewLevel(ev.target)
+  right.addEventListener('input', ({ target }) => {
+    if (target.dataset.rotation) app.run(() => rotateInput(target, false))
+    if (target.matches('[data-light-level]')) previewLevel(target)
+  })
+  right.addEventListener('keydown', (ev) => {
+    if (!ev.target.dataset.rotation || !['Escape', 'Enter'].includes(ev.key)) return
+    ev.preventDefault()
+    ev.stopPropagation()
+    if (ev.key === 'Escape') {
+      app.resetDrag()
+      ev.target.blur()
+    } else if (!ev.repeat) app.run(() => rotateInput(ev.target, true))
+  })
+  right.addEventListener('focusout', ({ target }) => {
+    if (view.transformDrag?.input === target) app.resetDrag()
   })
   right.addEventListener('change', (ev) => {
     if (!ev.target.matches('[data-light-level]')) return
@@ -185,7 +199,10 @@ export function initializePanels(editor) {
       }
     })
   )
-  right.addEventListener('change', (ev) => app.run(() => propertyChange(ev.target)))
+  right.addEventListener('change', (ev) => {
+    if (!ev.target.dataset.rotation) app.run(() => propertyChange(ev.target))
+    else if (!ev.isTrusted) app.run(() => rotateInput(ev.target, true))
+  })
   right.addEventListener('click', (ev) =>
     app.run(async () => {
       const summary = ev.target.closest('summary')
@@ -315,7 +332,8 @@ function drawIcons() {
     const g = c.getContext('2d')
     g.scale(ratio, ratio)
     g.imageSmoothingQuality = 'high'
-    art.icon(g, p, 4, 3, w - 8, h - 6)
+    const item = (p.decorations || p.attachedSprite) && view.byId[c.dataset.picId]
+    art.icon(g, p, 4, 3, w - 8, h - 6, item)
   }
 }
 export function renderLeft() {
@@ -610,12 +628,13 @@ const fold = (name, html, isOpen = false, component = '') => {
 }
 const buttons = () =>
   `<div class="actions">${button('focus', 'focus', '', '聚焦 (F)')}${button('copy-selection', 'copy', '', '复制选区 (Ctrl+C)')}${button('duplicate', 'plus', '', '创建副本 (Ctrl+D)')}${button('link', 'link-2', '', '关联对象')}${button('copy-info', 'braces', '', '复制对象信息')}${button('delete', 'trash-2', '', '删除 (Del)', 'danger')}</div>`
-function transformButtons() {
+function transformButtons(canRotate = true) {
   return `<div class="transform-tools">${[
     ['rotation', 'rotate-cw', '旋转', 'T'],
     ['scale', 'expand', '缩放', 'Shift+T'],
   ]
     .map(([key, glyph, label, shortcut]) => {
+      if (!canRotate && key === 'rotation') return ''
       const active = !!view.transform?.[key]
       return `<button type="button" data-action="transform-${key}" aria-pressed="${active}" class="${active ? 'active' : ''}" title="${label}选区 (${shortcut})">${icon(glyph, 15)}${label}选区</button>`
     })
@@ -826,9 +845,57 @@ export function syncArcControls(limits) {
   }
 }
 
+export function syncRotation(delta = 0, input) {
+  const absolute = $('[data-rotation=absolute]')
+  if (!absolute) return
+  const relative = $('[data-rotation=relative]')
+  if (absolute !== input) absolute.value = degrees(+absolute.defaultValue + delta)
+  if (relative !== input) relative.value = delta
+}
+
+async function rotateInput(input, commit) {
+  const id = +input.closest('.inspected').dataset.entity
+  const e = view.byId[id]
+  if (!e || !view.selection.has(id) || app.busy) return
+  const value = input.valueAsNumber
+  if (!Number.isFinite(value)) {
+    view.transformDrag = { input }
+    if (commit) {
+      app.resetDrag()
+      throw Error('请输入有效的旋转角度')
+    }
+    syncRotation(0, input)
+    if (view.transformed) {
+      view.transformed = null
+      app.previewChange()
+    }
+    return
+  }
+  const base = rotationOf(e, getPref(e.key))
+  const rotation = input.dataset.rotation === 'absolute' ? +angleDelta(base, value).toFixed(9) : value
+  const op = { op: 'transform', ids: [id], rotation }
+  if (commit) {
+    view.transformDrag = null
+    input.blur()
+    try {
+      if (rotation % 360) await app.edit([op], '旋转对象')
+    } finally {
+      syncRotation()
+      app.resetDrag()
+    }
+    return
+  }
+  const draft = (view.transformDrag ??= { input })
+  draft.rotation = rotation
+  draft.next = op
+  syncRotation(rotation, input)
+  await previewSelection(app, draft)
+}
+
 function single(e) {
   const attrs = e.attrs
   const visual = ['Item', 'Structure'].includes(e.kind)
+  const canRotate = visual && !e.wire && !e.parent && getPref(e.key)?.allowRotation !== false
   const r = e.kind === 'WayPoint' ? [attrs.x, attrs.y] : e.rect
   const pos = e.wire
     ? ''
@@ -847,7 +914,6 @@ function single(e) {
         : e.kind === 'Gap'
           ? ['horizontal', 'Layer']
           : [
-              'Rotation',
               'Scale',
               'SpriteDepth',
               'Layer',
@@ -863,14 +929,13 @@ function single(e) {
     .map((k) => {
       const key = Object.keys(attrs).find((a) => a.toLowerCase() === k.toLowerCase()) || k
       let v =
-        (k === 'Rotation' ? e.turret?.baseRotation : k === 'Scale' ? e.turret?.scale : null) ??
+        (k === 'Scale' ? e.turret?.scale : null) ??
         attrs[key] ??
         {
           Scale: getPref(e.key)?.scale || 1,
           AmbientLight: '0,0,0,0',
           horizontal: e.horizontal,
           exitpointsize: '0,0',
-          Rotation: 0,
           SpriteDepth: e.depth,
           HiddenInGame: false,
           SpriteColor: '255,255,255,255',
@@ -894,7 +959,7 @@ function single(e) {
     .filter(
       ([k]) =>
         !protectedNames.test(k) &&
-        !(visual && k.toLowerCase() === 'disallowedupgrades') &&
+        !(visual && /^(disallowedupgrades|rotation)$/i.test(k)) &&
         !['x', 'y', 'width', 'height', ...keys].some((n) => n.toLowerCase() === k.toLowerCase())
     )
     .map(([k, v]) => field(k, v, e))
@@ -911,13 +976,14 @@ function single(e) {
     ? `<div class="pad stack">${e.endpoints.map((t) => terminal(view, t)).join('')}${button('route', 'route', '编辑线路节点', '', 'outline')}</div>`
     : ''
   return `<div class="inspected" data-entity="${e.id}">
-    <div class="pad stack inspection-head"><div class="row entity-title"><div class="entity-pic">${visual ? '<canvas data-pic="' + esc(e.key) + '"></canvas>' : icon(icons[e.kind], 27)}</div>
+    <div class="pad stack inspection-head"><div class="row entity-title"><div class="entity-pic">${visual ? '<canvas data-pic="' + esc(e.key) + '" data-pic-id="' + e.id + '"></canvas>' : icon(icons[e.kind], 27)}</div>
     <div><h2>${esc(e.name)}</h2><code title="${esc(e.identifier || e.kind)}"><b>#${e.id}</b> ${esc(e.identifier || e.kind)}</code></div></div>
     <div class="source-line"><span>${esc(getPref(e.key)?.custom ? '自定义贴图' : e.package || kinds[e.kind])}</span>${e.room ? `<span>${esc(view.byId[e.room]?.name)} #${e.room}</span>` : ''}</div>
     ${buttons()}${pos}
     ${!e.parent && !app.device && canOpenDevice(e) ? deviceButton(e) : ''}
-    ${visual && !e.wire && !e.parent ? transformButtons() : ''}
-    ${visual && !e.wire ? '<div class="actions">' + button('flipX', 'flip-horizontal-2', '', '水平翻转') + button('flipY', 'flip-vertical-2', '', '垂直翻转') + button('rotateL', 'rotate-ccw', '', '逆时针 15°') + button('rotateR', 'rotate-cw', '', '顺时针 15°') + '</div>' : ''}
+    ${visual && !e.wire && !e.parent ? transformButtons(canRotate) : ''}
+    ${canRotate ? rotationFields(degrees(rotationOf(e, getPref(e.key))), view.transform) : ''}
+    ${visual && !e.wire ? '<div class="actions">' + button('flipX', 'flip-horizontal-2', '', '水平翻转') + button('flipY', 'flip-vertical-2', '', '垂直翻转') + (canRotate ? button('rotateL', 'rotate-ccw', '', '逆时针 15°') + button('rotateR', 'rotate-cw', '', '顺时针 15°') : '') + '</div>' : ''}
     ${visual && getPref(e.key)?.sprite && getPref(e.key)?.skinBase !== '' ? '<div class="appearance">' + button('skin', 'image', '更换贴图') + (getPref(e.key)?.skinBase ? button('restore-skin', 'rotate-ccw', '恢复原图') : '') + '</div>' : ''}
     </div>
     ${e.parent && view.byId[e.parent] ? idRow(view.byId[e.parent], '所在容器') : ''}
@@ -950,7 +1016,7 @@ function restoreNumberFocus(root, active) {
   if (!active || document.activeElement !== document.body) return
   for (const input of root.querySelectorAll('input[type="number"]')) {
     if (
-      ['dim', 'field', 'component', 'index', 'axis'].every((key) => input.dataset[key] === active.dataset[key])
+      ['dim', 'field', 'component', 'index', 'axis', 'rotation'].every((key) => input.dataset[key] === active.dataset[key])
     ) {
       input.focus({ preventScroll: true })
       return
@@ -1053,7 +1119,7 @@ async function propertyChange(node) {
   } else if (field) {
     if (node.type === 'number' && (!node.value || !Number.isFinite(+node.value))) {
       renderRight(true)
-      throw Error('请输入有效数字')
+      throw Error(`${propertyName(field, component || e.kind)}需要有效数字`)
     }
     const val =
       node.dataset.axis === undefined
@@ -1125,6 +1191,7 @@ function restoreFolds() {
   })
 }
 export function renderRight(preserve = false) {
+  if (view.transformDrag?.input) app.resetDrag()
   if (view.checkFocus) flashCheck(null)
   activeTab('right', app.right)
   renderDevice(app)

@@ -1,4 +1,4 @@
-import { rotate, smoothStep } from './math.js'
+import { lerp, randomSequence, rotate, smoothStep } from './math.js'
 
 const RAD = Math.PI / 180
 const WHITE = [255, 255, 255, 255]
@@ -216,6 +216,30 @@ export function lightSettings(e, def, i) {
   return row?.effective ? { ...def, ...row.effective } : def
 }
 
+export function rotationOf(e, p) {
+  if (e.kind === 'Item' && p?.allowRotation === false) return 0
+  const a = e.attrs || {}
+  const angle = Number(e.turret?.baseRotation ?? a.Rotation ?? a.rotation ?? 0)
+  if (e.kind !== 'Structure') return angle
+  const fx = p?.canFlipX !== false && flag(a.flippedx ?? a.FlippedX)
+  const fy = p?.canFlipY !== false && flag(a.flippedy ?? a.FlippedY)
+  return fx !== fy ? -angle : angle
+}
+
+function visibleDecorations(p, attached) {
+  const behavior = p.attachedSprite?.decorationBehavior
+  if (behavior === (attached ? 'hidewhenvisible' : 'hidewhennotvisible')) return
+  return p.decorations
+}
+
+export function variableAppearance(p) {
+  const attached = !!p.previewAttached
+  return visibleDecorations(p, attached)?.some(
+    (d) => (d.attached == null || d.attached === attached) &&
+      (d.choice || d.randomOffset || d.randomRotation || d.randomScale)
+  )
+}
+
 function parts(e, p, prefabs, contentsById, lights) {
   const a = e.attrs || {}
   const [left, y, w, h] = e.rect
@@ -239,7 +263,7 @@ function parts(e, p, prefabs, contentsById, lights) {
         p,
         left + w / 2,
         top + h / 2,
-        Number(a.Rotation ?? a.rotation ?? 0) * RAD,
+        rotationOf(e, p) * RAD,
         scaleOf(e, p),
         flag(a.flippedx ?? a.FlippedX),
         flag(a.flippedy ?? a.FlippedY),
@@ -254,15 +278,17 @@ function parts(e, p, prefabs, contentsById, lights) {
   const scale = scaleOf(e, p)
   const fx = p.canFlipX !== false && flag(a.flippedx ?? a.FlippedX)
   const fy = p.canFlipY !== false && flag(a.flippedy ?? a.FlippedY)
-  const angle = Number(e.turret?.baseRotation ?? a.Rotation ?? a.rotation ?? 0) * RAD
+  const angle = rotationOf(e, p) * RAD
   const tiled = structure || p.resizeX || p.resizeY
-  const rotation = structure ? angle * (fx !== fy ? -1 : 1) : tiled ? 0 : angle
+  const rotation = tiled && !structure ? 0 : angle
   const texScale = structure
     ? pair(a.TextureScale ?? a.texturescale, p.textureScale ?? ONE).map((n) => Math.min(10, Math.max(0.01, n)))
     : ONE
   const offset = structure ? pair(a.TextureOffset ?? a.textureoffset) : ZERO
   const condition = flag(a.FakeBroken) ? 0 : Number(a.conditionpercentage ?? 100)
-  const relDepth = (sprite) => depth + sprite.depth - p.sprite.depth
+  const attached = !e.parent && !!(e.id ? e.attached : p.previewAttached)
+  const active = (attached && p.attachedSprite) || p.sprite
+  const relDepth = (sprite) => depth + sprite.depth - active.depth
 
   function add(
     sprite,
@@ -329,8 +355,8 @@ function parts(e, p, prefabs, contentsById, lights) {
     }
   }
 
-  let main = p.sprite
-  if (condition < 100) {
+  let main = active
+  if (condition < 100 && active === p.sprite) {
     for (const broken of p.broken ?? []) {
       if (condition > broken.maxCondition) continue
       if (!broken.fadeIn) {
@@ -361,13 +387,25 @@ function parts(e, p, prefabs, contentsById, lights) {
   if (tiled) tile(main, depth, tint, cx + dx * scale, cy + dy * scale)
   else add(main, depth, cx + dx * scale, cy + dy * scale)
 
-  for (const d of p.decorations ?? []) {
-    const [ox, oy] = d.offset || ZERO
-    const [x, y] = rotate(ox * scale * (fx ? -1 : 1), oy * scale * (fy ? 1 : -1), rotation)
-    const size = scale * (d.scale ?? 1)
-    const rgba = structure ? tint : multiply(tint, d.color)
-    if (!structure && tiled) tile(d, relDepth(d), rgba, cx + x, cy + y)
-    else add(d, relDepth(d), cx + x, cy + y, rotation + (d.rotation || 0) * RAD, size, size, fx, fy, rgba)
+  const decorations = p.decorations && visibleDecorations(p, attached)
+  if (decorations) {
+    let sample
+    for (const d of decorations) {
+      if (d.choice && e.id % d.choice[1] !== d.choice[0]) continue
+      if (d.attached != null && d.attached !== attached) continue
+      let [ox, oy] = d.offset
+      if (d.randomOffset || d.randomScale || d.randomRotation) sample ??= randomSequence((e.id + 1) * 16807)
+      if (d.randomOffset) {
+        ox += (sample() * 2 - 1) * d.randomOffset[0]
+        oy += (sample() * 2 - 1) * d.randomOffset[1]
+      }
+      const [x, y] = rotate(ox * scale * (fx ? -1 : 1), oy * scale * (fy ? 1 : -1), rotation)
+      const size = scale * (d.randomScale ? lerp(...d.randomScale, sample()) : d.scale)
+      const turn = d.rotation + (d.randomRotation ? lerp(...d.randomRotation, sample()) : 0)
+      const rgba = structure ? tint : multiply(tint, d.color)
+      if (!structure && tiled) tile(d, relDepth(d), rgba, cx + x, cy + y)
+      else add(d, relDepth(d), cx + x, cy + y, rotation + turn * RAD, size, size, fx, fy, rgba)
+    }
   }
 
   if (p.ladder) {
@@ -433,17 +471,21 @@ function parts(e, p, prefabs, contentsById, lights) {
 
   let turret
   if (p.turret) {
-    const t = component(e, 'Turret') || {}
+    const t = e.components?.find((c) => c.name.toLowerCase() === 'turret')
     turret = turretPose(e, p)
     const barrelAngle = turret.angle + Math.PI / 2
-    for (const s of [p.turret.rail, p.turret.barrel]) {
-      if (s) add(s, relDepth(s), turret.x, turret.y, barrelAngle, scale, scale, false, false)
+    const { rail, barrel, charge, spinning: barrels } = p.turret
+    if (rail) add(rail, relDepth(rail), turret.x, turret.y, p.turret.railSpin ? 0 : barrelAngle, scale, scale, false, false)
+    if (barrel) add(barrel, relDepth(barrel), turret.x, turret.y, barrelAngle, scale, scale, false, false)
+    for (const s of charge ?? []) {
+      add(s, relDepth(s), turret.x, turret.y, barrelAngle, scale, scale, false, false)
     }
-    const barrels = p.turret.spinning || []
-    barrels.forEach((s, index) => {
+    const radius = Number(t?.loaded?.SpinningBarrelDistance ?? t?.attrs.SpinningBarrelDistance ??
+      t?.attrs.spinningbarreldistance ?? p.turret.spinningDistance ?? 0)
+    barrels?.forEach((s, index) => {
       const phase = index / barrels.length
-      const m = Math.abs(2 * phase - 1)
-      const distance = smoothStep(m) * Number(t.SpinningBarrelDistance ?? 0) * scale
+      const gray = 128 * Math.abs(((phase + 0.25) % 1) * 2 - 1)
+      const distance = smoothStep(Math.abs(2 * phase - 1)) * radius * scale
       const [rx, ry] = rotate(distance, 0, barrelAngle)
       add(
         s,
@@ -454,7 +496,8 @@ function parts(e, p, prefabs, contentsById, lights) {
         scale,
         scale,
         false,
-        false
+        false,
+        tint.map((value, i) => Math.round(lerp(value, i === 3 ? 255 : gray, 0.8)))
       )
     })
   }
@@ -488,8 +531,9 @@ function parts(e, p, prefabs, contentsById, lights) {
     }
   }
 
-  const label = e.components?.find((c) => c.name === 'ItemLabel')
-  if (label?.attrs.Text || label?.displayText) {
+  const label = e.components?.find((c) => c.name.toLowerCase() === 'itemlabel')
+  const text = label?.displayText ?? label?.effective?.text
+  if (text) {
     const part = shape(
       null,
       cx,
@@ -499,13 +543,13 @@ function parts(e, p, prefabs, contentsById, lights) {
       0,
       false,
       false,
-      color(label.attrs.TextColor, [0, 0, 0, 255]),
+      color(label.effective.textcolor, [0, 0, 0, 255]),
       depth - 0.0001,
       group,
       tie
     )
-    part.label = label.attrs
-    part.text = label.displayText ?? label.attrs.Text
+    part.label = label.effective
+    part.text = text
     part.scale = scale
     out.push(part)
   }
@@ -562,17 +606,17 @@ function parts(e, p, prefabs, contentsById, lights) {
   return out
 }
 
-function drawLabel(ctx, part) {
+function drawLabel(ctx, part, time) {
   const a = part.label
-  const [left, top, right, bottom] = (a.Padding || '0,0,0,0').split(',').map((n) => n * part.scale)
+  const [left, top, right, bottom] = (a.padding || '0,0,0,0').split(',').map((n) => n * part.scale)
   const width = part.width - left - right
   const height = part.height - top - bottom
-  const size = Number(a.TextScale ?? 1) * 12
+  const size = Number(a.textscale ?? 1) * 12
   if (!(width > 0 && height > 0 && size > 0)) return
   const x = part.left + left,
     y = part.top + top
   const value = part.text
-  const scrolling = flag(a.Scrollable)
+  const scrolling = flag(a.scrollable)
   ctx.font = size + 'px "Segoe UI", "Microsoft YaHei UI", sans-serif'
   ctx.textAlign = scrolling ? 'left' : 'center'
   ctx.textBaseline = 'middle'
@@ -581,7 +625,20 @@ function drawLabel(ctx, part) {
   ctx.rect(x, y, width, height)
   ctx.clip()
   if (scrolling) {
-    ctx.fillText(value, x, y + height / 2)
+    const speed = Number(a.scrollspeed ?? 20)
+    let offset = 0
+    if (time != null && speed && Number.isFinite(speed)) {
+      if (part.period == null) {
+        const length = ctx.measureText(value).width
+        const space = ctx.measureText(' ').width
+        part.period = length > width && space ? length + Math.ceil(width / space) * space : 0
+      }
+      if (part.period) {
+        part.start ??= time
+        offset = mod((time - part.start) * speed + width, part.period) - width
+      }
+    }
+    ctx.fillText(value, x - offset, y + height / 2)
   } else {
     const lines = []
     for (const text of value.split(/\r?\n/)) {
@@ -625,6 +682,77 @@ function canvas(width, height) {
 
 function mod(n, size) {
   return ((n % size) + size) % size
+}
+
+function spriteAlpha(entry, sprite) {
+  const masks = (entry.masks ??= new WeakMap())
+  const cached = masks.get(sprite)
+  if (cached) return cached
+  const [x, y, w, h] = sprite.src
+  const ctx = canvas(w, h).getContext('2d', { willReadFrequently: true })
+  ctx.drawImage(entry.image, x, y, w, h, 0, 0, w, h)
+  const pixels = ctx.getImageData(0, 0, w, h).data
+  const alpha = new Uint8Array(w * h)
+  for (let i = 0; i < alpha.length; i++) alpha[i] = pixels[4 * i + 3]
+  masks.set(sprite, alpha)
+  return alpha
+}
+
+function crossesPart(part, images, [x, y, w, h]) {
+  const dx = x + w / 2 - part.cx
+  const dy = -y + h / 2 - part.cy
+  const c = Math.cos(part.angle)
+  const s = Math.sin(part.angle)
+  const fx = part.flipX ? -1 : 1
+  const fy = part.flipY ? -1 : 1
+  const u = part.width / 2 + fx * (dx * c + dy * s)
+  const v = part.height / 2 + fy * (dy * c - dx * s)
+  const du = (w * Math.abs(c) + h * Math.abs(s)) / 2
+  const dv = (w * Math.abs(s) + h * Math.abs(c)) / 2
+  const left = Math.max(0, u - du)
+  const right = Math.min(part.width, u + du)
+  const top = Math.max(0, v - dv)
+  const bottom = Math.min(part.height, v + dv)
+  if (left > right || top > bottom) return false
+  const sprite = part.sprite
+  const entry = sprite && images.get(sprite.texture)
+  if (!part.tint[3] || !entry?.image) return true
+  const [, , sw, sh] = sprite.src
+  if (!(sw > 0 && sh > 0)) return true
+  const [sx, sy, ox, oy] = part.tile ?? [part.width / sw, part.height / sh, 0, 0]
+  const alpha = spriteAlpha(entry, sprite)
+  const first = Math.max(Math.floor(-oy / sy), Math.ceil((top - oy) / sy) - 1)
+  let last = Math.min(Math.ceil((part.height - oy) / sy) - 1, Math.floor((bottom - oy) / sy))
+  if (!part.angle) last = Math.min(last, first + sh - 1)
+  for (let j = first; j <= last; j++) {
+    let lo = left
+    let hi = right
+    if (part.angle) {
+      const t = Math.max(top, oy + j * sy)
+      const b = Math.min(bottom, oy + (j + 1) * sy)
+      const mid = fy * (t + b - part.height) / 2
+      if (Math.abs(c) > 1e-10) {
+        const center = part.width / 2 + fx * (dx + mid * s) / c
+        const radius = (w + (b - t) * Math.abs(s)) / (2 * Math.abs(c))
+        lo = Math.max(lo, center - radius)
+        hi = Math.min(hi, center + radius)
+      }
+      if (Math.abs(s) > 1e-10) {
+        const center = part.width / 2 + fx * (dy - mid * c) / s
+        const radius = (h + (b - t) * Math.abs(c)) / (2 * Math.abs(s))
+        lo = Math.max(lo, center - radius)
+        hi = Math.min(hi, center + radius)
+      }
+      if (lo > hi) continue
+    }
+    const start = Math.max(Math.floor(-ox / sx), Math.ceil((lo - ox) / sx) - 1)
+    const end = Math.min(Math.ceil((part.width - ox) / sx) - 1, Math.floor((hi - ox) / sx), start + sw - 1)
+    const row = mod(j, sh) * sw
+    for (let i = start; i <= end; i++) {
+      if (alpha[row + mod(i, sw)] > 8) return true
+    }
+  }
+  return false
 }
 
 function crop(image, sprite, tint, divisor) {
@@ -679,13 +807,14 @@ export class Art {
     }
   }
 
-  image(key) {
+  image(key, notify = true) {
     const previous = this.images.get(key)
     if (previous) {
       previous.frame = this.frame
+      previous.notify ||= notify
       return previous.image
     }
-    const entry = { frame: this.frame }
+    const entry = { frame: this.frame, notify }
     this.images.set(key, entry)
     const image = new Image()
     const { promise, resolve } = Promise.withResolvers()
@@ -696,7 +825,7 @@ export class Art {
       if (this.images.get(key) !== entry) return
       if (loaded) entry.image = image
       else this.failed.add(key)
-      if (this.onLoad && !this.notifying) {
+      if (entry.notify && this.onLoad && !this.notifying) {
         this.notifying = true
         requestAnimationFrame(() => {
           this.notifying = false
@@ -730,7 +859,7 @@ export class Art {
     return tile
   }
 
-  drawPart(ctx, part, zoom = 1) {
+  drawPart(ctx, part, zoom = 1, time) {
     const { sprite, tint, angle, flipX, flipY, width, height } = part
     if (!(width > 0 && height > 0 && tint[3] > 0)) return
     const image = sprite && this.image(sprite.texture)
@@ -738,7 +867,7 @@ export class Art {
     ctx.save()
     ctx.globalAlpha *= Math.min(1, tint[3] / 255)
     if (part.label) {
-      drawLabel(ctx, part)
+      drawLabel(ctx, part, time)
       ctx.restore()
       return
     }
@@ -796,8 +925,7 @@ export class Art {
     return list.sort(compare)
   }
 
-  paint(ctx, list, wireScale) {
-    this.beginFrame()
+  paint(ctx, list, wireScale, time, regions) {
     const { a, b, c, d, e, f } = ctx.getTransform()
     const aligned = a > 0 && d > 0 && !b && !c
     for (const part of list) {
@@ -810,7 +938,12 @@ export class Art {
           part.top * d + f > ctx.canvas.height)
       )
         continue
-      this.drawPart(ctx, part, a)
+      this.drawPart(ctx, part, a, time)
+      if (regions && part.period) {
+        const left = Math.floor(part.left * a + e)
+        const top = Math.floor(part.top * d + f)
+        regions.push([left, top, Math.ceil(part.right * a + e) - left, Math.ceil(part.bottom * d + f) - top])
+      }
     }
   }
 
@@ -818,7 +951,7 @@ export class Art {
     this.paint(ctx, this.compose(entities, prefabs, contentsById))
   }
 
-  icon(ctx, prefab, x, y, w, h) {
+  icon(ctx, prefab, x, y, w, h, entity) {
     const sprite = prefab?.icon || prefab?.sprite
     if (!sprite || !(sprite.src[2] > 0 && sprite.src[3] > 0)) {
       ctx.save()
@@ -827,10 +960,10 @@ export class Art {
       ctx.restore()
       return
     }
-    if (!prefab.icon && (prefab.door || prefab.turret || prefab.ladder || prefab.decorations?.length)) {
-      const rect = [0, 0, prefab.width, prefab.height]
-      const list = parts({ id: 0, kind: prefab.kind, rect }, prefab).sort(compare)
-      const [left, top, width, height] = boundsOf(list, rect)
+    if (!prefab.icon && (prefab.door || prefab.turret || prefab.ladder || prefab.decorations || prefab.attachedSprite)) {
+      const item = entity || { id: 0, kind: prefab.kind, rect: [0, 0, prefab.width, prefab.height] }
+      const list = parts(item, prefab).sort(compare)
+      const [left, top, width, height] = boundsOf(list, item.rect)
       const scale = Math.min(w / width, h / height)
       ctx.save()
       ctx.translate(x + w / 2, y + h / 2)
@@ -864,13 +997,60 @@ export class Art {
   shapes(e, prefab) {
     const cached = this.geometry.get(e)
     if (cached && cached.prefab === prefab) return cached.shapes
-    const shapes = parts(e, prefab, null, null, null)
+    const shapes = parts(e, prefab).filter((p) => p.width > 0 && p.height > 0)
     this.geometry.set(e, { prefab, shapes })
     return shapes
   }
 
   bounds(e, prefab) {
     return boundsOf(this.shapes(e, prefab), e.rect)
+  }
+
+  selectionParts(e, prefab, clean = false) {
+    const shapes = this.shapes(e, prefab)
+    const cached = this.geometry.get(e)
+    const visible = (cached.visible ??= shapes.filter((part) => part.tint[3] > 0))
+    return visible.length || clean ? visible : shapes
+  }
+
+  selectionFrame(e, prefab) {
+    const list = this.selectionParts(e, prefab)
+    if (list.length <= 1) return list[0]
+    const cached = this.geometry.get(e)
+    if (cached.frame) return cached.frame
+    const angle = rotationOf(e, prefab) * RAD
+    let left = Infinity,
+      right = -Infinity,
+      top = Infinity,
+      bottom = -Infinity
+    for (const part of list) {
+      const [x, y] = rotate(part.cx, part.cy, -angle)
+      const c = Math.abs(Math.cos(part.angle - angle))
+      const s = Math.abs(Math.sin(part.angle - angle))
+      const dx = (part.width * c + part.height * s) / 2
+      const dy = (part.width * s + part.height * c) / 2
+      left = Math.min(left, x - dx)
+      right = Math.max(right, x + dx)
+      top = Math.min(top, y - dy)
+      bottom = Math.max(bottom, y + dy)
+    }
+    const [cx, cy] = rotate((left + right) / 2, (top + bottom) / 2, angle)
+    cached.frame = { cx, cy, width: right - left, height: bottom - top, angle }
+    return cached.frame
+  }
+
+  inBox(e, prefab, rect, crossing, clean = false) {
+    const [x, y, w, h] = rect
+    const parts = this.selectionParts(e, prefab, clean)
+    for (const part of parts) {
+      if (!crossing) {
+        if (part.left < x || part.right > x + w || part.top < -y || part.bottom > h - y) return false
+        continue
+      }
+      if (part.right < x || part.left > x + w || part.bottom < -y || part.top > h - y) continue
+      if (crossesPart(part, this.images, rect)) return true
+    }
+    return parts.length > 0 && !crossing
   }
 
   hit(e, prefab, x, y, tolerance = 0) {

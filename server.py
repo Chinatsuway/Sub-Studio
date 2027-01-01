@@ -17,6 +17,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route
 
+import edits
 from blueprint import DEFAULT_GAME, LIMIT
 from campaign_import import CampaignImports
 from game_ui import crop_png
@@ -127,6 +128,7 @@ class LocalEditor:
                     dict(
                         revision=studio.catalog_revision,
                         prefabs=catalog.prefabs,
+                        metadataIntegers=edits._META_INTEGERS,
                         connectors=catalog.connector_sprites,
                         guiStyles=catalog.gui.styles,
                         guiFonts=catalog.gui.font_urls,

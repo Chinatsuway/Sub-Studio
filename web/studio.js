@@ -21,7 +21,7 @@ import { installAnalysis } from './design-inspect.js'
 import { installArrangement } from './arrange.js'
 import { initPreferences } from './preferences.js'
 import { editCircuit } from './circuit-tools.js'
-import { call, loadCatalog, waitForStudio, guard } from './client.js'
+import { call, changeScene, loadCatalog, waitForStudio, guard } from './client.js'
 import { gestures, tools } from './gestures.js'
 import { imageDialog } from './textures.js'
 import { pickFile } from './import-files.js'
@@ -95,6 +95,7 @@ const app = {
   left: 'parts',
   right: 'inspect',
   toolName: 'select',
+  crossing: false,
   prefab: null,
   busy: false,
   snap: true,
@@ -125,7 +126,6 @@ function notifyError(err) {
 }
 async function run(fn) {
   try {
-    $('.dialog-error')?.remove()
     return await fn()
   } catch (err) {
     notifyError(err)
@@ -151,16 +151,45 @@ function drawMotion() {
   }, 110)
   draw()
 }
+let announceLighting = false
+const lightStatus = $('#light-status')
+function showLightStatus(busy) {
+  if (lightStatus.hidden === !busy) return
+  lightStatus.hidden = !busy
+  $('[data-action=lighting]').setAttribute('aria-busy', String(busy))
+}
+function setLighting(enabled) {
+  view.lighting = enabled
+  if (!enabled && view.lightMap?.pending) view.lightMap = null
+  announceLighting = enabled && !view.lightMap?.current(view)
+  showLightStatus(enabled && (announceLighting || !!view.lightMap?.pending))
+}
+view.onLightError = (error) => {
+  view.lightMap = null
+  setLighting(false)
+  if (view.selection.size === 1 && app.right === 'inspect') renderRight(true)
+  chrome()
+  draw()
+  toast('灯光预览失败：' + error.message, true)
+}
 function draw() {
   if (!frame)
     frame = requestAnimationFrame(() => {
       frame = 0
       if (!view.scene?.hasDocument) return
       if (view.lighting) view.lightTime = performance.now() / 1000
-      const flowing = view.analysis?.animated && !document.hidden && !reduceMotion.matches
-      view.animationTime = flowing ? performance.now() / 1000 : 0
-      view.draw()
-      if ((flowing || (view.lighting && view.lightMap?.animated)) && !lightTimer) {
+      const motion = !document.hidden && !reduceMotion.matches
+      if (motion !== (view.textTime != null)) view.refine = true
+      view.textTime = motion ? performance.now() / 1000 : null
+      view.animationTime = view.textTime ?? 0
+      const announce = announceLighting && !view.lightMap?.current(view)
+      announceLighting = false
+      view.draw(announce ? 0 : lightStatus.hidden ? Infinity : 10)
+      const preparing = view.lighting && (announce || !!view.lightMap?.pending)
+      showLightStatus(preparing)
+      const flowing = motion && (view.analysis?.animated || (!view.navigating && view.scrolling))
+      if (preparing) draw()
+      else if ((flowing || (view.lighting && view.lightMap?.animated)) && !lightTimer) {
         lightTimer = setTimeout(() => {
           lightTimer = null
           draw()
@@ -258,6 +287,9 @@ function chrome() {
     ' 个对象' +
     (view.selection.size ? '  ·  已选 ' + view.selection.size : '  ·  ' + view.rooms.length + ' 个舱室')
   $('#step').innerHTML = icon('grid-2x2', 14) + view.step + ' px'
+  const crossing = $('[data-action=crossing]')
+  crossing.classList.toggle('active', app.crossing)
+  crossing.setAttribute('aria-pressed', String(app.crossing))
   $('[data-action=grid]').classList.toggle('active', view.grid)
   $('[data-action=snap]').classList.toggle('active', app.snap)
   $('[data-action=snap]').setAttribute('aria-pressed', String(app.snap))
@@ -381,6 +413,56 @@ function cancel() {
   else if (view.mode !== 'design') mode('design')
   else select([])
 }
+const panelLimit = () => innerWidth <= 740 ? 0 : innerWidth <= 960 ? 1 : 2
+let focusLayout, layoutLimit
+function toggleFocus(reset = false) {
+  const studio = $('#studio')
+  const button = $('[data-action=panels]')
+  const active = !focusLayout
+  if (active) {
+    focusLayout = {
+      left: app.left, right: app.right,
+      hideLeft: studio.classList.contains('no-left'),
+      hideRight: studio.classList.contains('no-right'),
+      cx: view.cx, cy: view.cy, zoom: view.zoom, autoFit: app.autoFit,
+      selection: app.getIds(), device: app.device, anchor: $('#device').anchor,
+    }
+    app.autoFit = false
+    app.device = null
+    $('#device').hidden = true
+    studio.classList.add('no-left', 'no-right')
+    $('[data-action=inspect-panel]').setAttribute('aria-expanded', 'false')
+  } else {
+    const saved = focusLayout
+    focusLayout = null
+    layoutLimit = panelLimit()
+    studio.classList.toggle('no-left', saved.hideLeft || !layoutLimit)
+    studio.classList.toggle('no-right', saved.hideRight || !layoutLimit || (layoutLimit === 1 && !saved.hideLeft))
+    if (!reset) {
+      view.cx = saved.cx
+      view.cy = saved.cy
+      view.zoom = saved.zoom
+      app.autoFit = saved.autoFit
+      view.selection = new Set(saved.selection.filter(available))
+      app.device = saved.device && view.selection.has(saved.device.id) ? saved.device : null
+      $('#device').anchor = saved.anchor
+      app.left = saved.left
+      app.right = saved.right
+    }
+  }
+  studio.classList.toggle('canvas-focus', active)
+  button.setAttribute('aria-pressed', String(active))
+  button.title = active ? '退出专注模式 (Tab)' : '画布专注模式 (Tab)'
+  button.setAttribute('aria-label', active ? '退出专注模式' : '画布专注模式')
+  button.innerHTML = active ? icon('minimize-2') + '退出专注' : icon('expand')
+  $(active ? '#focus-controls' : '#zoom').append(button)
+  if (reset) return
+  if (!active) {
+    renderLeft()
+    renderRight(true)
+  }
+  board.focus({ preventScroll: true })
+}
 function expand(which) {
   const el = $('#studio')
   el.classList.remove('no-' + which)
@@ -413,7 +495,7 @@ function select(ids, { focus = false, keepTab = false, device = null } = {}) {
     view.focus(valid)
     app.autoFit = false
   }
-  if (valid.length && !device && innerWidth > 960) expand('right')
+  if (!focusLayout && valid.length && !device && innerWidth > 960) expand('right')
   app.selectionCoverage?.()
   if (app.right === 'checks') renderDevice(app)
   else renderRight()
@@ -428,7 +510,7 @@ function agentFocus(state) {
   appliedFocus = state.focusSerial
   const { ids, rect, mode: targetMode } = state.focus
   tool('select')
-  if (state.focus.lighting != null) view.lighting = state.focus.lighting
+  if (state.focus.lighting != null) setLighting(state.focus.lighting)
   mode(targetMode === 'agent' && !agentWindow ? 'design' : targetMode in modes ? targetMode : 'design')
   if (state.focus.openDevices && ids.length && ids.every((n) => canOpenDevice(view.byId[n]))) {
     if (ids.length === 2) openDevicePair(app, view.byId[ids[0]], view.byId[ids[1]])
@@ -441,7 +523,7 @@ function agentFocus(state) {
 }
 async function refresh(force = false, opts = {}) {
   const current = app.scene
-  const s = await call('scene')
+  const s = opts.scene ?? (await call('scene'))
   if (app.scene && s.session === app.scene.session && s.revision < app.scene.revision) return
   const reset =
     force ||
@@ -458,6 +540,7 @@ async function refresh(force = false, opts = {}) {
     art.clear()
     clearArt()
   }
+  if (reset && focusLayout) toggleFocus(true)
   app.scene = s
   $('#studio').classList.toggle('empty-workspace', !s.hasDocument)
   $('#start-screen').hidden = s.hasDocument
@@ -483,7 +566,7 @@ async function refresh(force = false, opts = {}) {
         !s.counts.Item && !s.counts.Structure && s.counts.Hull ? 'rooms' : agentWindow ? 'agent' : 'design'
       appliedFocus = 0
       lastMode = 'design'
-      if (s.document !== current?.document) view.lighting = false
+      if (s.document !== current?.document) setLighting(false)
     }
   }
   app.clearAnalysis?.()
@@ -564,17 +647,17 @@ function markIssue(index, unimportant) {
 }
 function edit(operations, label, options = {}) {
   return mutate(async () => {
-    const result = await call('edit', {
-      ...guard(options.expected || app.scene),
+    const base = options.expected || app.scene
+    const result = await changeScene(base, typeof operations === 'function' ? operations() : operations, {
       label,
-      operations: typeof operations === 'function' ? operations() : operations,
       by: 'ui',
       dryRun: false,
     })
+    const { result: changes, ...scene } = result
     const ids = options.selectPasted
-      ? result.result.pasted
-      : options.selectCreated && result.result.created.length
-        ? [result.result.created[0]]
+      ? changes.pasted
+      : options.selectCreated && changes.created.length
+        ? [changes.created[0]]
         : options.select
     if (options.selectPasted) {
       app.device = null
@@ -584,14 +667,14 @@ function edit(operations, label, options = {}) {
       hint()
       if (view.mode === 'clean') mode('design')
     }
-    await refresh(false, { select: ids })
+    await refresh(false, { select: ids, scene: same(base, app.scene) ? scene : null })
     if (options.selectPasted && same(result, app.scene) && ids.every((id) => view.selection.has(id))) {
       app.recentCopy = { selection: view.selection, until: performance.now() + 5000 }
       view.hover = null
     }
-    if (result.result.overrideChanges?.length)
-      toast(result.result.overrideChanges.length + ' 台设备已改用蓝图参数')
-    else if (result.result.newIssues.length) toast(result.result.newIssues[0].text, false, 'triangle-alert')
+    if (changes.overrideChanges?.length)
+      toast(changes.overrideChanges.length + ' 台设备已改用蓝图参数')
+    else if (changes.newIssues.length) toast(changes.newIssues[0].text, false, 'triangle-alert')
     return result
   })
 }
@@ -786,14 +869,19 @@ async function action(a, el) {
     })
   }
   if (a === 'select' || a === 'link') return tool(a)
-  if (a === 'transform-rotation' || a === 'transform-scale') {
+  const rotationMode = a === 'rotation-absolute' || a === 'rotation-relative'
+  if (rotationMode || a === 'transform-rotation' || a === 'transform-scale') {
     const pivot = pivotOf(view, ids)
     if (!pivot || app.busy) return
+    if (a !== 'transform-scale' && ids.length === 1 && view.prefabs[e.key]?.allowRotation === false)
+      return toast('此部件不支持旋转')
     if (app.toolName !== 'select' || app.device) tool('select')
     if (view.mode === 'clean') mode('design')
     app.resetDrag()
     const key = a.slice('transform-'.length)
-    const opts = { ...view.transform, [key]: !view.transform?.[key] }
+    const opts = rotationMode
+      ? { ...view.transform, rotation: true, relative: a === 'rotation-relative' }
+      : { ...view.transform, [key]: !view.transform?.[key] }
     view.transform = opts.rotation || opts.scale ? opts : null
     const [x, y] = view.screen(...pivot)
     if (view.transform && (x < 32 || y < 32 || x > view.w - 32 || y > view.h - 72)) {
@@ -805,10 +893,10 @@ async function action(a, el) {
     return
   }
   if (a === 'lighting') {
-    view.lighting = !view.lighting
-    view.dirty = true
+    setLighting(!view.lighting)
     if (view.selection.size === 1 && app.right === 'inspect') renderRight()
   }
+  if (a === 'crossing') app.crossing = !app.crossing
   if (a === 'snap') app.snap = !app.snap
   if (a === 'grid') {
     view.grid = !view.grid
@@ -818,10 +906,16 @@ async function action(a, el) {
     if ($('#studio').classList.contains('no-' + a)) expand(a)
     else $('#studio').classList.add('no-' + a)
   }
-  if (a === 'panels') {
-    const hidden = !$('#studio').classList.contains('no-left') || !$('#studio').classList.contains('no-right')
-    $('#studio').classList.toggle('no-left', hidden)
-    $('#studio').classList.toggle('no-right', hidden || innerWidth <= 960)
+  if (a === 'panels') toggleFocus()
+  if (a === 'inspect-panel') {
+    const open = $('#studio').classList.contains('no-right')
+    if (open) {
+      app.right = 'inspect'
+      expand('right')
+      renderRight(true)
+    } else $('#studio').classList.add('no-right')
+    el.setAttribute('aria-expanded', String(open))
+    board.focus({ preventScroll: true })
   }
   if (a === 'reset-layers') {
     view.hidden.clear()
@@ -855,9 +949,7 @@ async function action(a, el) {
   if (a.startsWith('align-')) return app.arrange(a.slice(6))
   if (e && (a === 'rotateL' || a === 'rotateR')) {
     const rotation = a === 'rotateL' ? -15 : 15
-    if (e.turret) return edit([{ op: 'transform', ids, rotation }], '旋转炮塔')
-    const current = Number(e.attrs.Rotation ?? e.attrs.rotation ?? 0)
-    return edit([{ op: 'set', id: e.id, attrs: { Rotation: (current + rotation + 360) % 360 } }], '旋转对象')
+    return edit([{ op: 'transform', ids, rotation }], '旋转对象')
   }
   if (e && (a === 'flipX' || a === 'flipY')) {
     const key = a === 'flipX' ? 'FlippedX' : 'FlippedY'
@@ -918,6 +1010,9 @@ function desktopClose() {
   )
   host.addEventListener('message', (ev) => {
     if (ev.data === 'request-close') run(() => closeDocument(host))
+    if (ev.data === 'download-cancelled') toast('已取消导出', false, 'x')
+    if (ev.data === 'download-failed') toast('导出失败，请检查保存位置并重试。', true)
+    if (ev.data?.downloadPath) toast('文件已保存 · ' + ev.data.downloadPath)
     if (!$('#modal[open] #choose-folder')) return
     if (ev.data === 'campaign-not-unique') notifyError(Error('请选中一份存档'))
     if (ev.data === 'campaign-folder-error') notifyError(Error('无法读取存档文件夹，请直接选择 .save 文件'))
@@ -940,6 +1035,12 @@ function events() {
         `${['Hull', 'wire', 'ruler'].includes(k) ? '<b></b>' : ''}<button data-tool="${k}" title="${title}${key ? ' (' + key + ')' : ''}" aria-label="${title}">${icon(ic)}</button>`
     )
     .join('')
+  const selectTool = $('[data-tool=select]')
+  selectTool.title += ' · Ctrl 拖动框选 · Alt 单击轮选'
+  selectTool.insertAdjacentHTML(
+    'afterend',
+    `<button data-action="crossing" aria-label="交叉框选" aria-pressed="false" title="交叉框选 · 选框碰到即可选中，按住 Alt 临时开启">${icon('scan')}</button>`
+  )
   if (app.generate)
     $('[data-tool=WayPoint]').insertAdjacentHTML(
       'afterend',
@@ -993,6 +1094,7 @@ function events() {
       }
     })
   )
+  $('#modal').addEventListener('input', () => $('.dialog-error')?.remove())
   $('#modal').addEventListener('keydown', (ev) => {
     if (ev.key === 'Escape' && !ev.isComposing && ev.target.matches('input[type="search"]')) {
       ev.preventDefault()
@@ -1032,15 +1134,20 @@ function events() {
   dlg.initDialogs(app)
   new ResizeObserver(resize).observe(board)
   function compact() {
-    if (innerWidth <= 960) $('#studio').classList.add('no-right')
-    if (innerWidth <= 740) $('#studio').classList.add('no-left')
+    const limit = panelLimit()
+    if (layoutLimit === limit) return
+    layoutLimit = limit
+    const studio = $('#studio')
+    if (focusLayout) {
+      if (limit < 2 && !studio.classList.contains('no-right')) studio.classList.add('no-left')
+      return
+    }
+    studio.classList.toggle('no-right', limit < 2)
+    studio.classList.toggle('no-left', !limit)
   }
   compact()
   for (const limit of [740, 960])
-    matchMedia('(max-width:' + limit + 'px)').addEventListener('change', () => {
-      $('#studio').classList.remove('no-left', 'no-right')
-      compact()
-    })
+    matchMedia('(max-width:' + limit + 'px)').addEventListener('change', compact)
 }
 async function sync() {
   if (!app.busy && app.scene) {
@@ -1078,6 +1185,7 @@ function expose() {
         clipboard: app.scene.clipboard ? { ...app.scene.clipboard } : null,
         viewport: { x: r.x, y: r.y, w: r.width, h: r.height, devicePixelRatio },
         turretArc: arcInfo(view.turretArc, r.x, r.y),
+        ...(view.marquee ? { marquee: { ids: [...view.marquee.ids], crossing: view.marquee.crossing } } : {}),
         ...(view.transformed ? { transformOverlaps: view.transformed.overlaps } : {}),
         controls: view.controlHandles.map(({ key, title, pt }) => ({
           key,

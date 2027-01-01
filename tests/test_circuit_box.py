@@ -9,7 +9,7 @@ from blueprint import DEFAULT_GAME, decode, encode, new_design
 from catalog import Catalog
 from edits import apply, copy_selection
 from scene import Scene
-from studio import Studio
+from studio import Studio, _fork
 
 from tests import test_editor as editor
 
@@ -111,6 +111,30 @@ class CircuitTests(unittest.TestCase):
                 apply(self.root, self.catalog, [op])
         self.assertTrue(self.scene().circuit(1)["locked"])
 
+    def test_batch_locks_follow_new_and_copied_components(self):
+        lock = dict(op="set", id=1, component="CircuitBox", attrs={"Locked": True})
+        delay = dict(op="set", id=2, component="DelayComponent", attrs={"Delay": 8})
+        add = circuit("add", identifier="delaycomponent", position=[120, 0], **{"as": "second"})
+        original = encode(self.root)
+        for ops in (
+            [lock, delay],
+            [add, lock, dict(delay, id="second")],
+            [lock, dict(op="duplicate", id=1), dict(delay, id=4)],
+        ):
+            with self.subTest(ops=ops), self.assertRaisesRegex(ValueError, "锁定"):
+                apply(_fork(self.root), self.catalog, ops, copy_on_write=True)
+            self.assertEqual(encode(self.root), original)
+
+        apply(self.root, self.catalog, [lock])
+        clip = copy_selection(self.root, self.catalog, [1])
+        with self.assertRaisesRegex(ValueError, "锁定"):
+            apply(_fork(self.root), self.catalog, [dict(op="paste"), dict(delay, id=4)],
+                  copy_on_write=True, clipboard=clip)
+        draft = _fork(self.root)
+        apply(draft, self.catalog, [dict(lock, attrs={"Locked": False}), delay], copy_on_write=True)
+        self.assertEqual(draft.find("Item/DelayComponent").get("Delay"), "8")
+        self.assertEqual(self.root.find("Item/DelayComponent").get("Delay"), "2")
+
     def test_atomic_preview_and_restore(self):
         home = Path(self.enterContext(TemporaryDirectory()))
         studio = Studio(GAME, home / "editor/Projects", home / "Originals", workshop=home / "Workshop")
@@ -127,7 +151,27 @@ class CircuitTests(unittest.TestCase):
         self.assertFalse(preview["result"]["committed"])
         self.assertFalse(studio.scene.entities)
         call("edit", operations=self.ops, dryRun=False)
-        original = studio.scene.circuit(1)
+        original = deepcopy(studio.scene.circuit(1))
+        before = encode(studio.root)
+        rename = circuit("rename", pin="signal_out0", value="备用输出")
+        preview = call("scene", operations=[rename], sceneDelta=True)
+        self.assertEqual(preview["entityUpdates"][0]["circuit"]["labels"]["signal_out0"], "备用输出")
+        self.assertEqual(encode(studio.root), before)
+        with self.assertRaises(ValueError):
+            call("edit", operations=[rename, connect(2, 2)], dryRun=False)
+        self.assertEqual(encode(studio.root), before)
+        add = circuit("add", identifier="notcomponent", position=[120, 0], **{"as": "gate"})
+        call("edit", operations=[add, connect(2, "gate")], dryRun=False)
+        self.assertEqual(studio.scene.circuit(1)["components"][-1]["id"], 3)
+        self.assertEqual(studio.scene.circuit(1)["wires"][-1]["to"], [3, "signal_in"])
+        call("undo")
+        self.assertEqual(encode(studio.root), before)
+        delay = dict(op="set", id=2, component="DelayComponent", attrs={"Delay": 3})
+        reply = call("edit", operations=[delay], dryRun=False, sceneDelta=True)
+        self.assertEqual(reply["result"]["changed"], [2])
+        self.assertEqual(studio.scene.elements[2].find("DelayComponent").get("Delay"), "3")
+        call("undo")
+        self.assertEqual(encode(studio.root), before)
         call("edit", operations=[circuit("remove", component=2)], dryRun=False)
         self.assertEqual(studio.scene.get(1)["contents"], [])
         call("undo")
@@ -137,6 +181,9 @@ class CircuitTests(unittest.TestCase):
         self.assertEqual(original, reopened.circuit(1))
         call("redo")
         self.assertFalse(studio.scene.circuit(1)["wires"])
+        move = dict(op="move", id=1, dx=32)
+        reply = call("edit", operations=[move], dryRun=False, sceneDelta=True)
+        self.assertEqual(reply["entityUpdates"][0], Scene(studio.root, studio.catalog).get(1))
 
 
 @unittest.skipIf(getattr(editor.EditorTests, "__unittest_skip__", False), "需要游戏蓝图")

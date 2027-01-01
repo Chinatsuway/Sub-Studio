@@ -286,7 +286,7 @@ def schema():
             "连接前以 inspect 或 prefabs(details=true) 返回的 pins[].name 为准。槽位和组件序号从 0 开始。",
             "scope=-1 为主艇，0 起对应 linked 数组。save 保存到 Projects，所用贴图保存在同名 .assets/Skins 目录。",
             "export 按路径扩展名选择 .sub 或 .zip。使用自定义贴图时请导出 .zip。"
-            "publish 将蓝图及所用贴图写入游戏 LocalMods，仅 update=true 才更新当前打开的本地包。",
+            "publish 导出至 LocalMods。update=true 先预览替换；用户确认后用原参数及返回的 confirmation 再提交。",
         ],
     }
 
@@ -1067,7 +1067,7 @@ def mcp_server():
             "save 保存项目与 Skins。export 按 path 导出 .sub 或 .zip，依赖自定义贴图时请选择 .zip。\n"
             "save、publish、export 可直接附带 save_options 中的 ship 或 harbor 改动。"
             "publish 将蓝图、贴图及已启用的港口建设配置写入游戏 LocalMods，港口建设也可导出完整 .zip。\n"
-            "update=true 才更新当前打开的本地包。请在明确要求时保存或更新。"
+            "update=true 先返回同名包的路径、文件和备份位置，不写入。用户明确确认后用原参数和返回的 confirmation 再次提交。"
         ),
     )
     async def document(
@@ -1083,6 +1083,7 @@ def mcp_server():
         path: str | None = None,
         discard: bool = False,
         update: bool = False,
+        confirmation: str | None = None,
         ship: dict[str, Any] | None = None,
         harbor: dict[str, Any] | None = None,
         description: str | None = None,
@@ -1103,6 +1104,7 @@ def mcp_server():
                     path=path,
                     discard=discard,
                     update=update,
+                    confirmation=confirmation,
                     ship=ship,
                     harbor=harbor,
                     description=description,

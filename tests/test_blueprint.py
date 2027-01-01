@@ -63,14 +63,15 @@ class FileTests(unittest.TestCase):
             home = Path(folder)
             lib = Library(home, home / "Projects", home / "originals")
             root = new_design("船坞", "Outpost", "1.0", "Vanilla")
-            path = lib.publish(root, "1.0", None, None, False)
-            stamp = file_stamp(path)
+            path = lib.publish(root, "1.0")
+            options = dict(owner=None, source=path, stamp=file_stamp(path), harbor_stamp=None, token="test")
             root.set("description", "工作中")
-            lib.publish(root, "1.0", path, stamp, True)
+            plan = lib.replacement(root, "1.0", [], None, expected=None, **options)
+            lib.replacement(root, "1.0", [], None, expected=plan, **options)
             with self.assertRaisesRegex(ValueError, "已被修改"):
-                lib.publish(root, "1.0", path, stamp, True)
+                lib.replacement(root, "1.0", [], None, expected=plan, **options)
             with self.assertRaisesRegex(ValueError, "同名"):
-                lib.publish(root, "1.0", None, None, False)
+                lib.publish(root, "1.0")
             self.assertEqual(decode(path.read_bytes()).get("description"), "工作中")
 
     @unittest.skipUnless(
@@ -97,7 +98,7 @@ class FileTests(unittest.TestCase):
                     {"op": "link", "from": "left", "to": "right"},
                 ]
                 result = apply(root, catalog, batch)
-                path = lib.publish(prepare_export(root, name, version), version, None, None, False)
+                path = lib.publish(prepare_export(root, name, version), version)
                 self.assertEqual(header(path)["kind"], kind)
                 scene = Scene(decode(path.read_bytes()), catalog)
                 self.assertEqual(scene.issues, [])

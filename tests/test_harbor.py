@@ -105,7 +105,9 @@ class HarborTests(unittest.TestCase):
         self.assertEqual(decode(target.read_bytes()).get("GapPositions"), "Left")
         self.open("北港诊所", "local")
         self.assertEqual(self.call("save_options")["harbor"], settings)
-        self.call("publish", update=True, harbor=dict(price=0, requiredResearch="medicine"))
+        options = dict(update=True, harbor=dict(price=0, requiredResearch="medicine"))
+        plan = self.call("publish", **options)
+        self.call("publish", confirmation=plan["confirmation"], **options)
         updated = ET.parse(target.parent / "Harbor.xml").getroot()[0]
         self.assertEqual(updated.get("identifier"), module.get("identifier"))
         self.assertEqual(updated.find("RequiredResearch").get("identifier"), "medicine")
@@ -206,8 +208,19 @@ class HarborTests(unittest.TestCase):
         target = Path(self.call("publish")["path"])
         self.assertTrue((target.parent / "Skins" / (skin + ".png")).is_file())
         self.assertTrue((target.parent / "Harbor.xml").is_file())
+        options = dict(update=True, harbor={"price": 2280})
+        before = {f.relative_to(target.parent): f.read_bytes() for f in target.parent.rglob("*") if f.is_file()}
+        plan = self.call("publish", **options)
+        result = self.call("publish", confirmation=plan["confirmation"], **options)
+        self.assertEqual(ET.parse(target.parent / "Harbor.xml").getroot()[0].get("price"), "2280")
+        for path, data in before.items():
+            self.assertEqual((Path(result["backup"]) / path).read_bytes(), data)
+            if path.parts[0] == "Skins":
+                self.assertEqual((target.parent / path).read_bytes(), data)
         self.open("门诊室", "local")
-        self.call("publish", update=True, harbor={"price": 2350})
+        options = dict(update=True, harbor={"price": 2350})
+        plan = self.call("publish", **options)
+        self.call("publish", confirmation=plan["confirmation"], **options)
         self.assertEqual(ET.parse(target.parent / "Harbor.xml").getroot()[0].get("price"), "2350")
 
     def test_submarine_sale_settings(self):

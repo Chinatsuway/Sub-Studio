@@ -3,7 +3,7 @@ import { LightMap } from './lighting.js'
 import { arcFor, arcHandles, arcInfo, drawArc } from './turret.js'
 import { rangeGuide, rangeBounds } from './ranges.js'
 import { transformHandle } from './transform.js'
-import { center, clamp } from './math.js'
+import { center, clamp, rotate } from './math.js'
 import { layoutContext, layoutOverlay } from './layout-overlay.js'
 import { analyzeCoverage, mountChoices } from './coverage.js'
 import { wireView } from './wire-focus.js'
@@ -151,7 +151,7 @@ export class View {
     this.availableMounts = null
     this.turretArc = null
     this.controlHandles = []
-    if (!this.lighting) this.lightMap = null
+    this.lightMap = null
     this.prefabs = catalog.prefabs
     this.byId = indexOf(scene.entities)
     this.rooms = scene.entities.filter((e) => e.kind === 'Hull')
@@ -191,19 +191,43 @@ export class View {
   pixels(rect) {
     return [...this.screen(...rect), rect[2] * this.zoom, rect[3] * this.zoom]
   }
+  selectionFrame(e) {
+    if (e.kind === 'Item' || e.kind === 'Structure') {
+      const part = this.art.selectionFrame(e, this.prefabs[e.key])
+      if (part) return part
+    }
+    const [x, y, width, height] = e.rect
+    return { cx: x + width / 2, cy: -y + height / 2, width, height, angle: 0 }
+  }
+  outline(g, e, color, selected, dx = 0, dy = 0) {
+    const { cx, cy, width, height, angle } = this.selectionFrame(e)
+    const w = width * this.zoom
+    const h = height * this.zoom
+    g.save()
+    g.translate(...this.screen(cx + dx, -cy + dy))
+    g.rotate(angle)
+    box(g, [-w / 2 - 1, -h / 2 - 1, w + 2, h + 2], ink, 2)
+    box(g, [-w / 2, -h / 2, w, h], color, selected ? 2 : 1, selected ? '#ffcc0018' : '#ffffff15')
+    g.restore()
+  }
   handles(e) {
     if (e.wire || e.parent || e.kind === 'WayPoint' || this.transform) return []
-    const [x, y, w, h] = this.pixels(e.rect),
-      p = this.prefabs[e.key]
+    const frame = this.selectionFrame(e)
+    const { cx, cy, width, height, angle } = frame
+    const p = this.prefabs[e.key]
     const result = []
-    const add = (i, j, scale = false) =>
+    const add = (i, j, scale = false) => {
+      const [dx, dy] = rotate((i - 0.5) * width, (j - 0.5) * height, angle)
+      const axis = Math.round(Math.atan2(dy, dx) * 4 / Math.PI)
       result.push({
         id: e.id,
         dir: [i, j],
-        pt: [x + i * w, y + j * h],
+        pt: this.screen(cx + dx, -cy - dy),
+        frame,
         scale,
-        cursor: i === 0.5 ? 'ns-resize' : j === 0.5 ? 'ew-resize' : i === j ? 'nwse-resize' : 'nesw-resize',
+        cursor: ['ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize'][(axis + 4) % 4],
       })
+    }
     for (const [i, j] of [
       [0, 0],
       [1, 0],
@@ -211,11 +235,11 @@ export class View {
       [1, 1],
     ])
       add(i, j, !!p)
-    if (h >= 30 && (!p || p.resizeX)) {
+    if (height * this.zoom >= 30 && (!p || p.resizeX)) {
       add(0, 0.5)
       add(1, 0.5)
     }
-    if (w >= 30 && (!p || p.resizeY)) {
+    if (width * this.zoom >= 30 && (!p || p.resizeY)) {
       add(0.5, 0)
       add(0.5, 1)
     }
@@ -309,6 +333,7 @@ export class View {
     }
     const hits = []
     const transparent = []
+    const selected = []
     for (const e of this.order) {
       if (!this.selectable(e)) continue
       const pad = (e.wire ? 4 : e.kind === 'WayPoint' ? 6 : 1) / this.zoom
@@ -320,11 +345,10 @@ export class View {
       if (!part) continue
       if (part.tint[3]) hits.push(e)
       else if (this.mode !== 'clean') {
-        if (!cycle && this.selection.has(e.id)) hits.unshift(e)
+        if (!cycle && this.selection.has(e.id)) selected.push(e)
         else transparent.push(e)
       }
     }
-    hits.push(...transparent)
     const rank = (e) =>
       e.kind === 'Gap' || e.kind === 'WayPoint'
         ? 0
@@ -339,7 +363,8 @@ export class View {
             : e.kind === 'Item'
               ? 2
               : 3
-    return hits.sort((a, b) => rank(a) - rank(b))
+    hits.sort((a, b) => rank(a) - rank(b))
+    return transparent.length || selected.length ? selected.concat(hits, transparent) : hits
   }
   background(g) {
     const { w, h, zoom: z } = this
@@ -420,11 +445,12 @@ export class View {
     ships.push(group(display, scene.byId ?? this.byId, [0, 0]))
     return ships
   }
-  paintShips(g) {
-    for (const { parts, pos: [x, y] } of this.ships) {
+  paintShips(g, ships = this.ships, regions) {
+    if (ships === this.ships) this.art.beginFrame()
+    for (const { parts, pos: [x, y] } of ships) {
       g.save()
       g.translate(x, -y)
-      this.art.paint(g, parts, this.zoom * this.ratio)
+      this.art.paint(g, parts, this.zoom * this.ratio, this.navigating ? null : this.textTime, regions)
       g.restore()
     }
   }
@@ -485,7 +511,7 @@ export class View {
     const height = layer.height * zoom
     g.drawImage(layer.image, x - width / 2, y - height / 2, width, height)
   }
-  artwork(g) {
+  artwork(g, ships = this.ships, regions) {
     g.setTransform(this.ratio, 0, 0, this.ratio, 0, 0)
     g.clearRect(0, 0, this.w, this.h)
     this.background(g)
@@ -495,20 +521,28 @@ export class View {
       g.translate(...this.screen(0, 0))
       g.scale(this.zoom, this.zoom)
       g.imageSmoothingQuality = this.zoom < 1 ? 'high' : 'low'
-      this.paintShips(g)
+      this.paintShips(g, ships, regions)
     }
     g.restore()
-    if (this.lighting) {
-      this.lightMap ??= new LightMap()
-      this.lightMap.rebuild(this, this.ships)
-      if (!this.lightMap.animated && !this.transparent) this.lightMap.apply(this, g)
-    } else this.lightMap = null
-    if (!this.wiring && ['wires', 'rooms', 'paths'].includes(this.mode)) {
-      g.fillStyle = '#03090f69'
-      g.fillRect(0, 0, this.w, this.h)
-    }
-    this.analysis?.background?.(g, this)
     this.dirty = false
+  }
+  cacheArtwork() {
+    const regions = this.textTime != null ? [] : null
+    this.artwork(this.base.getContext('2d'), this.ships, regions)
+    this.scrolling = null
+    if (!regions?.length) return
+    const ships = this.ships.map(({ parts, pos }) => {
+      const [x, y] = this.screen(...pos)
+      const scale = this.zoom * this.ratio
+      const visible = parts.filter((p) =>
+        regions.some(([l, t, w, h]) =>
+          p.right * scale + x * this.ratio >= l && p.left * scale + x * this.ratio <= l + w &&
+          p.bottom * scale + y * this.ratio >= t && p.top * scale + y * this.ratio <= t + h
+        )
+      )
+      return { parts: visible, pos }
+    })
+    this.scrolling = { regions, ships }
   }
   overlays(g) {
     if (!this.wiring && !this.shown.size && !['rooms', 'paths', 'wires'].includes(this.mode)) return
@@ -587,10 +621,7 @@ export class View {
       if (selected) for (const node of e.nodes) point(g, ...this.screen(...node), 4, color)
       return
     }
-    const r = this.pixels(e.rect)
-    const [x, y, w, h] = r
-    box(g, [x - 1, y - 1, w + 2, h + 2], ink, 2)
-    box(g, r, color, selected ? 2 : 1, selected ? '#ffcc0018' : '#ffffff15')
+    this.outline(g, e, color, selected)
     if (!selected || this.selection.size > 1) return
     if (!this.wiring)
       for (const {
@@ -601,6 +632,7 @@ export class View {
         box(g, [px - 4, py - 4, 8, 8], ink, 1.5, side ? '#fff' : color)
       }
     if (this.mode !== 'agent' && this.mode !== 'rooms' && !this.annotateIds?.length) {
+      const [x, y, w, h] = this.pixels(this.art.bounds(e, this.prefabs[e.key]))
       const caption = '#' + e.id + '  ' + e.name.slice(0, 22)
       g.font = text
       const min = g.measureText(caption).width / 2 + 28
@@ -620,7 +652,7 @@ export class View {
         g.setLineDash([4, 3])
         line(g, this.screen(...center(e.rect)), this.screen(...center(target.rect)), color, 1.5)
         g.setLineDash([])
-        box(g, this.pixels(target.rect), color, 1)
+        this.outline(g, target, color, false)
       }
     }
     if (!this.wiring && (this.mode === 'wires' || this.mode === 'agent')) {
@@ -808,7 +840,14 @@ export class View {
     }
     g.restore()
   }
-  draw() {
+  shade(g) {
+    if (!this.wiring && ['wires', 'rooms', 'paths'].includes(this.mode)) {
+      g.fillStyle = '#03090f69'
+      g.fillRect(0, 0, this.w, this.h)
+    }
+    this.analysis?.background?.(g, this)
+  }
+  draw(lightBudget = Infinity) {
     if (!this.scene || !this.w || !this.h) return
     const g = this.ctx
     if (this.dirty) {
@@ -819,16 +858,38 @@ export class View {
       this.artwork(g)
     } else {
       if (this.dirty || this.refine) {
-        this.artwork(this.base.getContext('2d'))
+        this.cacheArtwork()
         this.batch?.prepare(this)
+      } else if (this.scrolling) {
+        const base = this.base.getContext('2d')
+        base.save()
+        base.resetTransform()
+        base.beginPath()
+        for (const rect of this.scrolling.regions) base.rect(...rect)
+        base.clip()
+        this.artwork(base, this.scrolling.ships)
+        base.restore()
       }
       this.refine = false
       g.setTransform(1, 0, 0, 1, 0, 0)
       g.clearRect(0, 0, this.canvas.width, this.canvas.height)
       g.drawImage(this.base, 0, 0)
     }
-    if (this.lightMap && (this.lightMap.animated || this.transparent)) this.lightMap.apply(this, g)
     g.setTransform(this.ratio, 0, 0, this.ratio, 0, 0)
+    const map = this.lighting && lightBudget ? (this.lightMap ??= new LightMap()) : null
+    if (map) {
+      try {
+        if (!this.ships[0].lights) this.ships = this.compose()
+        map.prepare(this, lightBudget)
+        if (map.animated || this.transparent) this.shade(g)
+        if (!map.pending) map.apply(this, g)
+      } catch (error) {
+        if (!this.onLightError) throw error
+        this.onLightError(error)
+        return
+      }
+    }
+    if (!map || (!map.animated && !this.transparent)) this.shade(g)
     this.labels = []
     this.turretArc = null
     this.controlHandles = []
@@ -837,7 +898,7 @@ export class View {
       this.guide(g, this)
       return this.drawRulers(g)
     }
-    if (this.mode === 'clean') return this.drawCheck(g)
+    if (this.mode === 'clean' && !this.marquee) return this.drawCheck(g)
     if (this.draftScene) {
       this.draftGuide(g, this)
       return this.drawRulers(g)
@@ -849,6 +910,10 @@ export class View {
     }
     this.overlays(g)
     this.analysis?.draw(g, this)
+    if (this.marquee) {
+      this.guide(g, this)
+      return this.drawRulers(g)
+    }
     if (
       this.selection.size === 1 &&
       this.allowGuides !== false &&

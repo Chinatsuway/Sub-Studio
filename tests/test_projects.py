@@ -5,6 +5,7 @@ from contextlib import chdir
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
@@ -103,6 +104,19 @@ class ProjectTests(unittest.TestCase):
         key = self.call("texture", name=name, data=base64.b64encode(out.getvalue()).decode())["key"]
         self.call("edit", dryRun=False, operations=[dict(op="add", identifier=key, x=2, y=8)])
         return key
+
+    def test_restoring_a_missing_texture_refreshes_the_scene(self):
+        key = self.add_decal()
+        png = self.editor.textures.skins[key].png
+        data = base64.b64encode(encode(self.editor.root)).decode()
+        before = self.call("import", data=data, discard=True)
+        self.assertIn("prefab", {row["code"] for row in self.call("scene")["issues"]})
+        args = dict(name="标牌", data=base64.b64encode(png).decode())
+        restored = self.call("texture", **args)
+        self.assertEqual(restored["key"], key)
+        self.assertGreater(restored["revision"], before["revision"])
+        self.assertNotIn("prefab", {row["code"] for row in self.call("scene")["issues"]})
+        self.assertEqual(self.call("texture", **args), restored)
 
     def test_issue_marks_are_specific_to_a_device_scope_and_document(self):
         root = new_design("双泵", "Player", "1.0", "Vanilla")
@@ -244,6 +258,185 @@ class ProjectTests(unittest.TestCase):
             self.call("save")
             self.assertEqual(self.call("scene")["meta"]["dimensions"], f"{size},80")
             self.assertEqual(decode(path.read_bytes()).get("dimensions"), f"{size},80")
+
+    def test_invalid_property_batch_preserves_history_and_document(self):
+        self.call("save")
+        self.call("library")
+        self.call("edit", operations=[dict(op="meta", attrs={"price": 2500})], dryRun=False)
+        before = self.call("undo")
+        ops = [dict(op="meta", attrs={"name": "未提交"}), dict(op="meta", attrs={"cargoCapacity": "104; ; ; ;"})]
+        for action, params in (("scene", {}), ("edit", {"dryRun": True}), ("edit", {"dryRun": False})):
+            with self.subTest(action=action, params=params), self.assertRaisesRegex(ValueError, "货物容量"):
+                self.call(action, operations=ops, **params)
+            self.assertEqual(self.call("status"), before)
+        self.call("redo")
+        self.assertEqual(self.call("scene")["meta"]["price"], "2500")
+
+    def test_repair_import_before_saving_main_and_linked_ship(self):
+        root = new_design("主艇", "Player", "1.0", "Vanilla")
+        root.set("cargocapacity", "104; ; ; ;")
+        child = ET.SubElement(root, "LinkedSubmarine", name="附艇", dimensions="0,0")
+        ET.SubElement(child, "Structure", ID="7", identifier="wall", rect="0,0,32,32",
+                      SpriteColor="255,255,; ;255,255", ModText="1;2")
+        self.call("import", data=base64.b64encode(encode(root)).decode(), discard=True)
+        with self.assertRaisesRegex(ValueError, "主艇.*货物容量"):
+            self.call("save")
+        self.call("edit", operations=[dict(op="meta", attrs={"CargoCapacity": 104})], dryRun=False)
+        for action, params in (("save", {}), ("publish", {}), ("export", {}), ("export", {"pack": True})):
+            with self.subTest(action=action), self.assertRaisesRegex(ValueError, "附艇.*#7.*贴图颜色"):
+                self.call(action, **params)
+        self.assertFalse(list(self.home.rglob("*.sub")))
+        self.call("scope", scope=0)
+        with self.assertRaisesRegex(ValueError, "货物容量"):
+            self.call("edit", operations=[dict(op="meta", attrs={"cargocapacity": "1.5"})], dryRun=False)
+        self.call("edit", operations=[dict(op="set", id=7, attrs={"spritecolor": [0, 64, 255, 128]})], dryRun=False)
+        self.call("scope", scope=-1)
+        for data in (self.call("export"), Path(self.call("save")["path"]).read_bytes(),
+                     Path(self.call("publish")["path"]).read_bytes()):
+            saved = decode(data)
+            self.assertEqual(saved.get("cargocapacity"), "104")
+            wall = saved.find("LinkedSubmarine/Structure")
+            self.assertEqual(wall.get("SpriteColor"), "0,64,255,128")
+            self.assertEqual(wall.get("ModText"), "1;2")
+
+    def test_preview_and_commit_recompute_rooms_for_untouched_items(self):
+        root = new_design("主艇", "Player", "1.0", "Vanilla")
+        ET.SubElement(root, "Hull", ID="1", rect="0,100,100,100")
+        ET.SubElement(root, "Item", ID="2", identifier="custom", rect="10,90,20,20")
+        ET.SubElement(root, "Item", ID="3", identifier="custom", rect="210,90,20,20")
+        self.call("import", data=base64.b64encode(encode(root)).decode(), discard=True)
+        move = [dict(op="move", id=1, dx=200, dy=0)]
+
+        def occupants(scene):
+            return [e["id"] for e in scene["entities"] if e.get("room") == 1]
+
+        self.assertEqual(occupants(self.call("scene", operations=move)), [3])
+        self.assertEqual(occupants(self.call("scene")), [2])
+        self.call("edit", operations=move, dryRun=False)
+        self.call("edit", operations=[dict(op="meta", attrs={"description": "新位置"})], dryRun=False)
+        self.assertEqual(occupants(self.call("scene")), [3])
+        self.assertEqual(self.call("inspect", id=1)["items"][0]["occupants"], [3])
+
+    def test_scene_delta_includes_indirect_changes_and_falls_back_on_add(self):
+        root = new_design("艇", "Player", "1.0", "Vanilla")
+        ET.SubElement(root, "Hull", ID="7", rect="0,100,100,100")
+        ET.SubElement(root, "Item", ID="5", identifier="custom", rect="10,90,20,20")
+        ET.SubElement(root, "Item", ID="8", identifier="custom", rect="210,90,20,20")
+        ET.SubElement(root, "Item", ID="1", identifier="custom", rect="410,90,20,20")
+        self.call("import", data=base64.b64encode(encode(root)).decode(), discard=True)
+        base = self.call("scene")
+        move = [dict(op="move", id=7, dx=200, dy=0)]
+        preview = self.call("scene", operations=move, sceneDelta=True)
+        self.assertNotIn("entities", preview)
+        self.assertEqual([e["id"] for e in preview["entityUpdates"].values()], [7, 5, 8])
+        self.assertNotIn("room", preview["entityUpdates"][1])
+        self.assertEqual(preview["entityUpdates"][2]["room"], 7)
+        self.assertEqual(self.call("scene")["entities"], base["entities"])
+        reply = self.call("edit", operations=move, dryRun=False, sceneDelta=True)
+        self.assertEqual(reply["entityUpdates"], preview["entityUpdates"])
+        with self.assertRaises(Conflict):
+            self.editor.dispatch(dict(action="edit", operations=move, dryRun=False, sceneDelta=True,
+                                      revision=base["revision"], session=base["session"]))
+        reply = self.call("edit", operations=[dict(op="add", kind="WayPoint")], dryRun=False, sceneDelta=True)
+        self.assertEqual(reply["entities"], self.call("scene")["entities"])
+
+    def test_geometry_moves_update_rooms_and_preserve_preview_isolation(self):
+        root = new_design("艇", "Player", "1.0", "Vanilla")
+        ET.SubElement(root, "Hull", ID="1", rect="0,100,100,100")
+        ET.SubElement(root, "Hull", ID="2", rect="100,100,100,100")
+        ET.SubElement(root, "Item", ID="3", identifier="custom", rect="10,90,20,20")
+        self.call("import", data=base64.b64encode(encode(root)).decode(), discard=True)
+        before = self.call("scene")
+        ops = [dict(op="move", id=3, dx=100, dy=0)]
+        trial = self.call("scene", operations=ops, sceneDelta=True)
+        self.assertEqual(trial["entityUpdates"][2]["room"], 2)
+        self.assertEqual(self.call("scene")["entities"][2]["room"], 1)
+        self.call("edit", operations=ops, dryRun=False)
+        outside = self.call("edit", operations=ops, dryRun=False, sceneDelta=True)
+        self.assertNotIn("room", outside["entityUpdates"][2])
+        self.assertEqual(before["entities"][2]["room"], 1)
+        self.assertEqual(self.call("inspect", id=2)["items"][0]["occupants"], [])
+        self.call("undo")
+        self.assertEqual(self.call("inspect", id=2)["items"][0]["occupants"], [3])
+
+    def test_history_isolates_nested_edits_and_reindexed_survivors(self):
+        root = new_design("主艇", "Player", "1.0", "Vanilla")
+        root.append(ET.Comment("保留"))
+        root.append(ET.ProcessingInstruction("owner", "custom"))
+        ET.SubElement(root, "Hull", ID="1", rect="0,100,100,100")
+        item = ET.SubElement(root, "Item", ID="2", identifier="pump", rect="10,90,20,20", linked="1")
+        ET.SubElement(item, "Pump", MaxFlow="80")
+        ET.SubElement(root, "Hull", ID="3", rect="100,100,100,100")
+        self.call("import", data=base64.b64encode(encode(root)).decode(), discard=True)
+        original = ET.tostring(self.editor.root)
+        ops = [
+            dict(op="remove", id=1),
+            dict(op="move", id=3, dx=16, dy=0),
+            dict(op="set", id=2, component="Pump", attrs={"MaxFlow": 120}),
+            dict(op="meta", attrs={"description": "修改"}),
+        ]
+        self.call("scene", operations=ops)
+        self.assertEqual(ET.tostring(self.editor.root), original)
+        with self.assertRaises(ValueError):
+            self.call("edit", operations=[*ops, dict(op="remove", id=999)], dryRun=False)
+        self.assertEqual(ET.tostring(self.editor.root), original)
+        self.call("edit", operations=ops, dryRun=False)
+        edited = [ET.tostring(child) for child in self.editor.root]
+        self.assertEqual(self.editor.root.find("Hull").get("rect"), "116,100,100,100")
+        self.assertIsNone(self.editor.root.find("Item").get("linked"))
+        self.assertEqual(self.editor.root.find("Item/Pump").get("MaxFlow"), "120")
+        self.call("undo")
+        self.assertEqual(ET.tostring(self.editor.root), original)
+        self.call("redo")
+        self.assertEqual([ET.tostring(child) for child in self.editor.root], edited)
+        self.assertEqual(self.editor.root.get("description"), "修改")
+        self.assertEqual(self.editor.root.get("dimensions"), "216,100")
+
+    def test_history_across_bulk_edit_save_and_branch(self):
+        root = new_design("主艇", "Player", "1.0", "Vanilla")
+        ids = list(range(1, 101))
+        for n in ids:
+            ET.SubElement(root, "WayPoint", ID=str(n), x=str(n), y="0", spawn="Path")
+        self.call("import", data=base64.b64encode(encode(root)).decode(), discard=True)
+
+        def move(targets, dx):
+            self.call("edit", operations=[dict(op="move", ids=targets, dx=dx, dy=0)], dryRun=False)
+
+        move([1], 10)
+        move(ids, 100)
+        self.call("save", name="副本")
+        move([2], 20)
+        self.assertFalse(self.call("undo")["dirty"])
+        self.assertEqual(self.call("undo")["mainName"], "副本")
+        self.assertEqual([e.get("x") for e in self.editor.root[:2]], ["11", "2"])
+        self.assertFalse(self.call("redo")["dirty"])
+        self.assertEqual([e.get("x") for e in self.editor.root[:2]], ["111", "102"])
+        move([1], -10)
+        self.assertFalse(self.call("status")["canRedo"])
+        self.call("undo")
+        self.call("undo")
+        self.call("undo")
+        self.assertEqual([e.get("x") for e in self.editor.root[:2]], ["1", "2"])
+
+    def test_linked_edits_and_export_do_not_change_previous_ship_dimensions(self):
+        root = new_design("主艇", "Player", "1.0", "Vanilla")
+        child = ET.SubElement(root, "LinkedSubmarine", name="附艇", dimensions="50,50")
+        ET.SubElement(child, "Hull", ID="1", rect="0,0,50,50")
+        self.call("import", data=base64.b64encode(encode(root)).decode(), discard=True)
+        self.call("scope", scope=0)
+        resize = dict(op="set", id=1, attrs={"rect": [0, 0, 80, 50]})
+        self.call("edit", operations=[resize], dryRun=False)
+        self.call("scope", scope=-1)
+        self.call("edit", operations=[dict(op="meta", attrs={"description": "主艇修改"})], dryRun=False)
+        exported = decode(self.call("export", name="导出副本"))
+        self.assertEqual(exported.find("LinkedSubmarine").get("dimensions"), "80,50")
+        self.assertEqual(self.editor.root.find("LinkedSubmarine").get("dimensions"), "50,50")
+        self.assertEqual(self.call("undo")["scope"], -1)
+        self.assertEqual(self.call("undo")["scope"], 0)
+        self.assertEqual(self.call("scene")["meta"]["dimensions"], "50,50")
+        self.assertEqual(self.call("redo")["scope"], -1)
+        self.assertEqual(self.editor.root.find("LinkedSubmarine").get("dimensions"), "80,50")
+        self.assertEqual(self.editor.root.get("name"), "主艇")
 
     def test_generation_in_empty_linked_sub_leaves_main_packages_unchanged(self):
         root = new_design("主艇", "Player", "1.0", "Vanilla")
@@ -480,6 +673,97 @@ class ProjectTests(unittest.TestCase):
         self.call("save")
         self.assertEqual(list(folder.iterdir()), [note])
 
+    def test_project_publish_requires_matching_receipt_and_current_review(self):
+        self.call("save")
+        target = Path(self.call("publish")["path"])
+        other = target.parent / "notes.txt"
+        other.write_bytes(b"keep")
+        original = target.read_bytes()
+        self.call("edit", operations=[dict(op="meta", attrs={"description": "更新"})], dryRun=False)
+        plan = self.call("publish", review=True)
+        self.assertEqual(plan["replacement"]["files"], [target.name])
+        self.assertEqual(plan["replacement"]["path"], str(target))
+        self.assertEqual(target.read_bytes(), original)
+        self.assertFalse(Path(plan["replacement"]["backup"]).exists())
+        with self.assertRaises(Conflict):
+            self.call("publish", confirmation="unconfirmed")
+        plan = self.call("publish", review=True)
+        self.call("save")
+        with self.assertRaises(Conflict):
+            self.call("publish", confirmation=plan["confirmation"])
+        plan = self.call("publish", review=True)
+        stat = target.stat()
+        target.write_bytes(original[:-1] + bytes([original[-1] ^ 1]))
+        os.utime(target, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        with self.assertRaises(ValueError):
+            self.call("publish", confirmation=plan["confirmation"])
+        self.assertNotEqual(target.read_bytes(), original)
+        target.write_bytes(original)
+        plan = self.call("publish", review=True)
+        result = self.call("publish", confirmation=plan["confirmation"])
+        backup = Path(result["backup"])
+        self.assertFalse(backup.is_relative_to(self.editor.library.locals))
+        self.assertEqual((backup / target.name).read_bytes(), original)
+        self.assertEqual(other.read_bytes(), b"keep")
+        self.assertEqual(decode(target.read_bytes()).get("description"), "更新")
+        self.call("new", kind="Player", name="主艇", discard=True)
+        with self.assertRaisesRegex(ValueError, "另取新名称"):
+            self.call("publish", review=True)
+        self.call("open", key=self.key("主艇"), discard=True)
+        self.call("publish", review=True)
+        root = decode(target.read_bytes())
+        root.set("type", "Outpost")
+        target.write_bytes(encode(root))
+        with self.assertRaises(ValueError):
+            self.call("publish", review=True)
+        self.assertEqual(decode(target.read_bytes()).get("type"), "Outpost")
+
+    def test_local_replacement_refuses_incompatible_type_and_linked_package(self):
+        target = Path(self.call("publish")["path"])
+        self.call("open", key=self.key("主艇", "local"), discard=True)
+        data = target.read_bytes()
+        root = decode(data)
+        root.set("tags", "Shuttle")
+        target.write_bytes(encode(root))
+        self.call("open", key=self.key("主艇", "local"), discard=True)
+        self.call("edit", operations=[dict(op="meta", attrs={"tags": "0"})], dryRun=False)
+        with self.assertRaisesRegex(ValueError, "类型"):
+            self.call("publish", update=True)
+        self.assertEqual(decode(target.read_bytes()).get("tags"), "Shuttle")
+        self.editor.index.result()
+        other = self.home / "external"
+        target.parent.rename(other)
+        if os.name == "nt":
+            import subprocess
+
+            subprocess.run(["cmd", "/d", "/c", "mklink", "/J", str(target.parent), str(other)], check=True)
+            self.addCleanup(target.parent.rmdir)
+        else:
+            target.parent.symlink_to(other, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "路径"):
+            self.call("publish", update=True)
+        self.assertEqual(decode((other / target.name).read_bytes()).get("tags"), "Shuttle")
+
+    def test_replacement_failure_restores_each_file(self):
+        self.call("save")
+        target = Path(self.call("publish")["path"])
+        self.add_decal()
+        def contents():
+            return {f.relative_to(target.parent): f.read_bytes() for f in target.parent.rglob("*") if f.is_file()}
+        before = contents()
+        for failure in ("backup", "write"):
+            plan = self.call("publish", review=True)
+            original = Path.replace
+            def replace(path, destination):
+                if destination == target.parent / "filelist.xml":
+                    raise OSError("write")
+                return original(path, destination)
+            fault = patch("blueprint.shutil.copy2", side_effect=OSError("backup")) if failure == "backup" else patch.object(Path, "replace", replace)
+            with fault, self.assertRaisesRegex(OSError, failure):
+                self.call("publish", confirmation=plan["confirmation"])
+            self.assertEqual(contents(), before)
+            self.assertFalse((target.parent / "Skins").exists())
+
     def test_enabled_export_survives_project_switch_and_local_update(self):
         key = self.add_decal()
         self.call("save")
@@ -498,7 +782,8 @@ class ProjectTests(unittest.TestCase):
         self.call("open", key=self.key("主艇", "local"), discard=True)
         self.assertTrue(self.call("status")["canUpdate"])
         self.call("edit", operations=[dict(op="meta", attrs={"description": "本地更新"})], dryRun=False)
-        self.call("publish", update=True)
+        plan = self.call("publish", update=True)
+        self.call("publish", update=True, confirmation=plan["confirmation"])
         self.assertEqual(decode(local.read_bytes()).get("description"), "本地更新")
         self.add_decal("新增装饰")
         with self.assertRaisesRegex(ValueError, "新增"):

@@ -1,4 +1,4 @@
-import { call, guard } from './client.js'
+import { changeScene } from './client.js'
 import { $, esc, icon, toast } from './ui.js'
 import { bounds, center, inside } from './view.js'
 import { helpFor } from './property-hints.js'
@@ -171,7 +171,7 @@ export function editCircuit(app) {
   }
   async function run(op) {
     try {
-      const next = await call('scene', { ...guard(scene), operations: [op] })
+      const next = await changeScene(scene, [op])
       if (app.draft !== draft || request !== op) return
       const plan = next.result.circuitLayouts[0]
       const byId = Object.fromEntries(next.entities.map((e) => [e.id, e]))

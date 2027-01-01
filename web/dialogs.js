@@ -438,6 +438,17 @@ const metaKeys = {
 }
 export function properties() {
   const meta = app.scene.meta
+  const integers = app.catalog.metadataIntegers
+  function validate(input) {
+    const key = input.dataset.meta
+    if (!Object.hasOwn(integers, key.toLowerCase()) || input.value === meta[key]) return
+    const [label, min, max] = integers[key.toLowerCase()]
+    const text = input.value.trim()
+    if (/^[+-]?[0-9]+$/.test(text) && Number(text) >= min && Number(text) <= max) return
+    input.value = meta[key]
+    requestAnimationFrame(() => input.scrollIntoView({ block: 'center' }))
+    throw Error(`${label}需要 ${min} 至 ${max} 之间的整数`)
+  }
   function entry(k) {
     const v = meta[k] || '',
       attr = 'data-meta="' + esc(k) + '"'
@@ -461,7 +472,7 @@ export function properties() {
         ? `<textarea ${attr} rows="${k === 'description' ? 4 : 2}">${esc(v)}</textarea>`
         : values
           ? `<select ${attr}>${pickOptions(values, v)}</select>`
-          : `<input ${attr} value="${esc(v)}" ${k === 'name' ? 'maxlength="30"' : ''}>`
+          : `<input ${attr} value="${esc(v)}" ${k === 'name' ? 'maxlength="30"' : Object.hasOwn(integers, k.toLowerCase()) ? 'inputmode="numeric" required' : ''}>`
     const label = metaKeys[k] || propertyName(k, 'Submarine')
     return `<label class="field" ${helpFor(k, 'Submarine')}><span>${esc(label)}</span>${el}</label>`
   }
@@ -501,19 +512,28 @@ export function properties() {
     cancel + ok('应用修改'),
     'medium'
   )
+  const fields = $$('[data-meta]')
+  for (const input of fields) {
+    if (!input.required) continue
+    input.onblur = (ev) => {
+      if (ev.relatedTarget !== $('#confirm') && $('#modal').open) app.run(() => validate(input))
+    }
+  }
   on('#confirm', async () => {
-    const attrs = Object.fromEntries(
-      $$('[data-meta]')
-        .filter((el) => el.value !== (meta[el.dataset.meta] || ''))
-        .map((el) => [el.dataset.meta, el.value])
-    )
+    const attrs = {}
+    for (const input of fields) {
+      const key = input.dataset.meta
+      if (input.value === (meta[key] || '')) continue
+      validate(input)
+      attrs[key] = input.value
+    }
     if (Object.keys(attrs).length) await app.edit([{ op: 'meta', attrs }], '修改蓝图属性')
     close()
   })
 }
-async function persist(mode, name, update = false, settings = {}) {
+async function persist(mode, name, settings = {}, savedPath) {
   const scene = app.scene,
-    params = { ...guard(scene), name, update, ...settings }
+    params = { ...guard(scene), name, ...settings }
   if (['Player', 'Shuttle'].includes(scene.mainKind)) {
     const image = await call('snapshot', {
       ...guard(scene),
@@ -526,18 +546,51 @@ async function persist(mode, name, update = false, settings = {}) {
     })
     params.preview = image.png
   }
+  if (mode === 'publish') params.review = true
   const response = await call(mode === 'pack' ? 'export' : mode, { ...params, pack: mode === 'pack' })
+  if (response.replacement) {
+    const { name, path, files, backup } = response.replacement
+    dialog(
+      '替换「' + name + '」',
+      `<p class="save-target">${icon('folder-open', 16)}${esc(path)}</p>
+       <ul>${files.map((file) => `<li>${esc(file)}</li>`).join('')}</ul>
+       <p class="save-target">备份至 ${esc(backup)}</p>`,
+      cancel + ok('备份并替换', 'save')
+    )
+    $('#modal .dialog-actions [data-action=close]').focus()
+    on('#confirm', async () => {
+      const result = await call('publish', { ...params, confirmation: response.confirmation })
+      await app.refresh()
+      close()
+      published(result, settings)
+    })
+    return
+  }
   if (mode === 'pack' || mode === 'export') {
     const file = name + (mode === 'pack' ? '.zip' : '.sub')
     download(response, file)
-    toast('已生成 ' + file)
+    if (!window.chrome?.webview) toast('已生成 ' + file, false, 'download')
   } else {
     await app.refresh()
-    if (mode === 'publish' && settings.harbor?.enabled)
-      toast(`已导出「${name}」，请在 Home & Harbor 上方启用`)
-    else toast((mode === 'publish' ? '已导出本地 Mod · ' : '已保存项目 · ') + response.path)
+    if (mode === 'publish') published(response, settings)
+    else {
+      toast(`项目已保存 · ${response.path}`)
+      const notice = $('#toast')
+      notice.insertAdjacentHTML('beforeend', '<button id="publish-saved">导出至本地 Mod</button>')
+      on('#publish-saved', () => {
+        notice.hidden = true
+        if (response.session !== app.scene.session || response.revision !== app.scene.revision)
+          throw Error('蓝图已变化，请重新保存后导出。')
+        return save('publish', false, null, response.path)
+      })
+    }
   }
   close()
+}
+function published(response, settings) {
+  const enable = settings.harbor?.enabled ? ' · 启用时排在 Home & Harbor 上方' : ''
+  const verb = response.backup ? '已备份并替换' : '已导出'
+  toast(`${verb} · ${response.path}${enable}`)
 }
 export function askClose(name) {
   const d = $('#close-document')
@@ -552,7 +605,7 @@ export function askClose(name) {
     d.showModal()
   })
 }
-export async function save(mode = 'save', as = false, afterSave) {
+export async function save(mode = 'save', as = false, afterSave, savedPath) {
   const s = app.scene
   if (mode === 'save' && !as && s.project && s.project === s.mainName) {
     await persist('save', s.mainName)
@@ -566,20 +619,21 @@ export async function save(mode = 'save', as = false, afterSave) {
         : mode === 'export'
           ? '导出 .sub 文件'
           : '保存项目'
-  const folder = mode === 'publish' ? 'LocalMods' : mode === 'save' ? 'Projects' : ''
+  const destination = mode === 'publish' ? 'Barotrauma / LocalMods'
+    : mode === 'save' ? 'SubStudio / Projects'
+    : window.chrome?.webview ? '' : '浏览器下载'
   const configurable =
     ['Player', 'Shuttle'].includes(s.mainKind) || (s.mainKind === 'OutpostModule' && mode !== 'export')
   const info = configurable ? await call('save_options', guard(s)) : null
   const copy = info?.harbor?.enabled && info.nameInUse && !s.canUpdate && !s.project
   const name = copy ? s.mainName.slice(0, 28) + ' 改' : s.mainName
-  const update = mode === 'publish' && s.canUpdate
   const publish = info?.harbor && mode === 'save' && !afterSave
   const modal = dialog(
     title,
     `<label class="field">${mode === 'publish' ? '内容包与蓝图名称' : '蓝图名称'}<input autofocus id="save-name" maxlength="30" value="${esc(name)}"></label>
+    ${destination ? `<p class="save-target">${icon('folder-open', 16)}${destination}</p>` : ''}
+    ${savedPath ? `<p class="save-target">来自 ${esc(savedPath)}</p>` : ''}
     ${saveFields(info)}
-    ${folder && !info ? '<p class="save-target">' + icon('folder-open', 16) + folder + '</p>' : ''}
-    ${update ? '<label class="row"><input type="checkbox" id="update-source">覆盖本地 Mod 原文件</label>' : ''}
     ${s.scope >= 0 ? '<p>包含主艇和关联潜艇</p>' : ''}
     ${s.issues.length ? '<p class="notice">检查提示 · ' + s.issues.length + ' 项</p>' : ''}`,
     (publish ? `<button class="outline" id="save-publish">${icon('package')}导出本地 Mod</button>` : '') +
@@ -589,17 +643,12 @@ export async function save(mode = 'save', as = false, afterSave) {
   const read = info ? initSaveFields(modal, info, app.catalog) : () => ({})
   const input = $('#save-name')
   input.select()
-  if (update)
-    $('#update-source').onchange = (ev) => {
-      input.disabled = ev.target.checked
-      if (input.disabled) input.value = name
-    }
   async function submit(destination) {
     if (!input.value.trim()) throw Error('请填写蓝图名称')
     if (s.document !== app.scene.document || s.session !== app.scene.session || s.revision !== app.scene.revision)
       throw Error('蓝图已变化，请重新打开保存窗口。')
     const settings = read()
-    await persist(destination, input.value.trim(), !!$('#update-source')?.checked, settings)
+    await persist(destination, input.value.trim(), settings, savedPath)
     await afterSave?.()
   }
   on('#confirm', () => submit(mode))

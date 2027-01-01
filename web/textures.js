@@ -202,6 +202,7 @@ export function imageDialog(app, { target, file, point } = {}) {
         if (!button.isConnected || !m.open) return
         const texture = await call('texture', args)
         if (!button.isConnected || !m.open) return
+        if (texture.revision !== args.revision && (skin || point)) await app.refresh()
         if (skin) {
           await app.edit([{ op: 'skin', id: chosen.id, key: texture.key }], '更换贴图')
           close()

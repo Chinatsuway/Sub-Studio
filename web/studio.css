@@ -661,6 +661,18 @@ main {
 #view-menu {
   left: 35px;
 }
+#light-status {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  padding: 5px 9px;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--ink);
+  background: var(--paper);
+  border-left: 3px solid var(--yellow);
+  pointer-events: none;
+}
 #view-menu [data-action='lighting'].active {
   color: #17181b;
   background: var(--yellow);
@@ -681,6 +693,16 @@ main {
   #stage #view-menu {
     bottom: 54px;
   }
+}
+#box-count {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  background: #ffcc00;
+  color: #141418;
+  padding: 4px 8px;
+  font: bold 12px var(--mono);
+  white-space: nowrap;
+  pointer-events: none;
 }
 #hint {
   position: absolute;
@@ -833,6 +855,15 @@ main {
     transform: translate(-50%, 0);
   }
 }
+#toast span, .save-target {
+  overflow-wrap: anywhere;
+}
+#toast button {
+  flex: none;
+  pointer-events: auto;
+  background: var(--surface);
+  color: var(--ink);
+}
 #toast.error {
   color: var(--accent-ink);
   background: var(--accent);
@@ -875,6 +906,35 @@ footer button {
 #pointer {
   color: var(--muted);
   font-size: 11px;
+}
+#focus-controls {
+  display: none;
+}
+#studio.canvas-focus {
+  --head: 0px;
+  --bar: 0px;
+  --foot: 0px;
+}
+.canvas-focus :is(header, footer, .bar, #zoom, #view-menu button, #canvas-stamp, #wire-palette),
+.canvas-focus #view-menu:has(#light-status[hidden]) {
+  display: none;
+}
+.canvas-focus #focus-controls {
+  display: flex;
+  position: fixed;
+  right: 12px;
+  bottom: 12px;
+  z-index: 32;
+}
+.canvas-focus #focus-controls [data-action='panels'] {
+  background: var(--ink);
+  color: var(--surface);
+}
+.canvas-focus #right {
+  padding-bottom: 54px;
+}
+.canvas-focus aside .tabs {
+  height: 42px;
 }
 #studio.no-left {
   --left: 0px;

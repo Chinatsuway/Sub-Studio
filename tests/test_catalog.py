@@ -191,6 +191,37 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(cat.textures[info["sprite"]["texture"]], self.source)
         self.assertNotIn(self.game.as_posix(), json.dumps(cat.prefabs, allow_nan=False).replace("\\\\", "/"))
 
+    def test_decoration_groups_preserve_empty_slots_and_attachment_conditions(self):
+        self.write(
+            "Content/items.xml",
+            """<Items><Item identifier="cluster">
+                <Sprite texture="Content/image.png" sourcerect="0,0,16,16"/>
+                <Holdable attachable="true"/>
+                <ContainedSprite texture="Content/image.png" usewhenattached="true"
+                    decorativespritebehavior="HideWhenNotVisible" sourcerect="16,0,16,16"/>
+                <DecorativeSprite randomgroupid="2"/>
+                <DecorativeSprite randomgroupid="2" texture="Content/image.png" sourcerect="0,16,16,16">
+                    <IsActiveConditional targetitemcomponent="Holdable" Attached="true"/>
+                </DecorativeSprite>
+                <DecorativeSprite randomgroupid="2" texture="Content/image.png"><Conditional X="1"/></DecorativeSprite>
+                <DecorativeSprite randomgroupid="2" texture="Content/image.png" sourcerect="16,16,16,16"
+                    randomrotation="-20,20" randomscale="0.8,1.5" randomoffset="15,30"/>
+                <DecorativeSprite texture="Content/image.png" randomscale="2,2" randomrotation="3,3"/>
+            </Item></Items>""",
+        )
+        part = Catalog(self.game).prefabs["cluster"]
+        self.assertTrue(part["previewAttached"])
+        self.assertEqual(part["attachedSprite"]["src"], [16, 0, 16, 16])
+        first, second, fixed = part["decorations"]
+        self.assertTrue(first["attached"])
+        self.assertEqual([first["choice"], second["choice"]], [[1, 4], [3, 4]])
+        self.assertEqual(second["randomOffset"], [15, 30])
+        self.assertEqual(second["randomRotation"], [-20, 20])
+        self.assertEqual(second["randomScale"], [0.8, 1.5])
+        self.assertEqual((fixed["scale"], fixed["rotation"]), (2, 3))
+        self.assertNotIn("randomScale", fixed)
+        self.assertNotIn("randomRotation", fixed)
+
     def test_variant_merges_siblings_and_preserves_texture_owner(self):
         cat = self.catalog
         item = cat.definitions["variant"]
@@ -233,6 +264,25 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(cat.textures[glow["sprite"]["texture"]], self.source)
         self.assertFalse(glow["alphaBlend"] or glow["on"] or glow["castShadows"])
         self.assertEqual(glow["alpha"], 1)
+
+    def test_turret_layers_and_missing_mod_texture(self):
+        self.write(
+            "Content/items.xml",
+            """<Items><Item identifier="multi">
+                <Sprite texture="Content/image.png"/>
+                <Turret spinningbarreldistance="45">
+                    <SpinningBarrelSprite spriteamount="5" texture="Content/image.png"/>
+                    <ChargeSprite texture="Content/image.png" origin="-0.25,0.75"/>
+                    <ChargeSprite texture="Content/missing.png"/>
+                    <ChargeSprite texture="Content/image.png" origin="1.25,0.75"/>
+                </Turret>
+            </Item></Items>""",
+        )
+        catalog = Catalog(self.game)
+        turret = catalog.prefabs["multi"]["turret"]
+        self.assertEqual((len(turret["spinning"]), turret["spinningDistance"]), (5, 45))
+        self.assertEqual([s["origin"] for s in turret["charge"]], [[-0.25, 0.75], [1.25, 0.75]])
+        self.assertTrue(any("multi" in msg and "missing.png" in msg for msg in catalog.warnings))
 
     def test_turret_defaults_and_missing_saved_component(self):
         root = ET.Element("Submarine", name="炮塔")

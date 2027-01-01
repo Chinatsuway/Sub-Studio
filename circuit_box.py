@@ -59,10 +59,12 @@ def read(scene, item):
         for label in _children(bank, "connectionlabeloverride")
         if _get(label, "value")
     }
-    for pin in item["pins"]:
-        if value := labels.get(pin["name"]):
-            pin["customLabel"] = value
-            pin["label"] = texts.get(value.lower(), value)
+    if labels:
+        item["pins"] = [
+            dict(pin, customLabel=value, label=texts.get(value.lower(), value))
+            if (value := labels.get(pin["name"])) else pin
+            for pin in item["pins"]
+        ]
     for node in _children(box, "component"):
         local = _get(node, "id")
         n = modules[local] = _backing(node, containers)
@@ -107,7 +109,7 @@ class Circuit:
     def __init__(self, batch, box_id):
         self.batch = batch
         self.id = batch._resolve(box_id)
-        self.item = batch.entities[self.id]
+        self.item = batch._writable(self.id)
         self.box = _child(self.item, "circuitbox")
         if self.box is None:
             raise ValueError(f"#{self.id} 没有电路盒")
@@ -171,7 +173,7 @@ class Circuit:
                 continue
             n = self.batch.add(dict(identifier=identifier, kind="Item"))
             self.batch._put(place, [n])
-            self.batch.circuit_owners[n] = self.box
+            self.batch.circuit_owners[n] = self.id
             return n, f"{i},{len(stack)}"
         if last_error:
             raise last_error

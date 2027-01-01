@@ -3,13 +3,13 @@ import { unpack } from './inventory.js'
 import { dropFile } from './import-files.js'
 import { $, toast } from './ui.js'
 import { between, bounds, center, inside, intersects } from './view.js'
-import { clamp } from './math.js'
+import { clamp, rotate } from './math.js'
 import { line, scaleOf, storedRect } from './art.js'
 import { installNavigation } from './navigation.js'
 import { closeDevice, deviceTarget, openDevice, canOpenDevice, openDevicePair } from './devices.js'
 import { objectMenu, panelMenus, wirePoint } from './context.js'
 import { adjustArc, angleAt } from './turret.js'
-import { syncArcControls, syncRangeControls } from './panels.js'
+import { syncArcControls, syncRangeControls, syncRotation } from './panels.js'
 import { adjustRange } from './ranges.js'
 import { adjustSelection, moveTargets, previewSelection } from './transform.js'
 import { createSnapper, drawSnapGuides, installSnapping, selectionGuides } from './snapping.js'
@@ -29,7 +29,9 @@ function round(view, value, free = false) {
   const step = free ? 1 : view.step
   return Math.round(value / step) * step
 }
-function inBox(e, rect, partial) {
+function inBox(view, e, rect, partial) {
+  if (!e.wire && (e.kind === 'Item' || e.kind === 'Structure'))
+    return view.art.inBox(e, view.prefabs[e.key], rect, partial, view.mode === 'clean')
   if (!intersects(rect, e.rect)) return false
   if (!e.wire) {
     const [x, y, w, h] = e.rect
@@ -156,12 +158,13 @@ export function gestures(app) {
     const e = view.byId[d.id],
       p = app.catalog.prefabs[e.key]
     let [x, y, w, h] = e.rect
+    const [i, j] = d.dir
+    const [px, py] = pworld(ev)
+    const [dx, dy] = rotate(px - d.world0[0], py - d.world0[1], d.frame.angle)
     if (d.scale) {
-      const [i, j] = d.dir,
-        [px, py] = pworld(ev)
-      const u = (i ? 1 : -1) * w,
-        v = (j ? -1 : 1) * h
-      const ratio = 1 + ((px - d.world0[0]) * u + (py - d.world0[1]) * v) / (w * w + h * h)
+      const u = (i ? 1 : -1) * d.frame.width
+      const v = (j ? -1 : 1) * d.frame.height
+      const ratio = 1 + (dx * u + dy * v) / (u * u + v * v)
       const initial = scaleOf(e, p)
       const scale = +clamp(
         initial * ratio,
@@ -180,8 +183,7 @@ export function gestures(app) {
       d.nextScale = scale
       return [i ? x : x + w - sw, j ? y : y - h + sh, sw, sh]
     }
-    const [a, b] = snap(pworld(ev), ev),
-      [i, j] = d.dir
+    const [a, b] = snap([x + i * w + dx, y - j * h + dy], ev)
     if (i !== 0.5 && (!p || p.resizeX)) {
       if (i) w = Math.max(1, a - x)
       else {
@@ -200,6 +202,10 @@ export function gestures(app) {
     }
     return [x, y, w, h]
   }
+  function resizeAnchor(frame, [i, j]) {
+    const [dx, dy] = rotate((0.5 - i) * frame.width, (0.5 - j) * frame.height, frame.angle)
+    return [frame.cx + dx, frame.cy + dy]
+  }
   async function insert(key, r, keep = false) {
     const p = app.catalog.prefabs[key]
     const op = p
@@ -212,12 +218,59 @@ export function gestures(app) {
     else if (p) app.place(key)
     else app.tool(key)
   }
+  const boxCount = $('#box-count')
+  function boxModifiers(ev) {
+    drag.crossing = app.crossing || ev.altKey
+    drag.keep = ev.shiftKey
+  }
+  function boxSelection(d) {
+    const ids = d.ids
+    ids.clear()
+    if (d.keep) for (const id of view.selection) ids.add(id)
+    for (const e of view.order) {
+      if (d.devices && !e.pins?.length) continue
+      if (view.selectable(e) && inBox(view, e, d.rect, d.crossing)) ids.add(e.id)
+    }
+    return ids
+  }
+  function drawBox(g, d, [x, y, w, h]) {
+    const ids = boxSelection(d)
+    g.save()
+    g.strokeStyle = '#7af2ff'
+    g.lineWidth = 2
+    for (const id of ids) {
+      const e = view.byId[id]
+      if (e.wire || (e.kind !== 'Item' && e.kind !== 'Structure')) {
+        g.save()
+        view.highlight(g, e, false)
+        g.restore()
+        continue
+      }
+      for (const part of view.art.selectionParts(e, view.prefabs[e.key], view.mode === 'clean')) {
+        g.save()
+        g.translate(...view.screen(part.cx, -part.cy))
+        g.rotate(part.angle)
+        const pw = part.width * view.zoom
+        const ph = part.height * view.zoom
+        g.strokeRect(-pw / 2, -ph / 2, pw, ph)
+        g.restore()
+      }
+    }
+    g.restore()
+    const size = `${Math.round(d.rect[2])} × ${Math.round(d.rect[3])}`
+    const label = `${d.crossing ? '交叉' : '包含'} · ${ids.size} 个 · ${size}`
+    if (boxCount.value !== label) boxCount.value = label
+    boxCount.style.left = clamp(x + w / 2, 120, view.w - 120) + 'px'
+    boxCount.style.top = clamp(y + h + 19, 36, view.h - 22) + 'px'
+    boxCount.hidden = false
+  }
   function drawGuide(g) {
     let guides = drag?.guides
     if (drag?.rect) {
       const r = view.pixels(drag.rect)
       if (drag.type === 'place' && app.prefab) ghost(g, drag.rect)
-      frame(g, r, true)
+      if (drag.type !== 'resize') frame(g, r, true)
+      if (drag.type === 'box') return drawBox(g, drag, r)
       badge(
         g,
         clamp(r[0] + r[2] / 2, 92, view.w - 92),
@@ -234,7 +287,8 @@ export function gestures(app) {
         if (guidesEnabled() && !view.preview && movable(target) && drag.targets.length <= 48)
           ghost(g, rect, target.key, target)
         if (target.id === drag.item) top = Math.min(top, pixels[1] - 18)
-        frame(g, pixels, true)
+        if (!view.preview && movable(target)) view.outline(g, target, color, true, dx, dy)
+        else if (!view.preview) frame(g, pixels, true)
         if (view.mode === 'rooms' && target.gapId != null) {
           const [gx, gy, gw, gh] = view.byId[target.gapId].rect
           frame(g, view.pixels([gx + dx, gy + dy, gw, gh]), true)
@@ -323,9 +377,12 @@ export function gestures(app) {
   }
   function reset() {
     rightPress = null
+    view.marquee = null
+    boxCount.hidden = true
     if (drag?.handle?.arc) syncArcControls(view.byId[drag.id]?.turret?.limits)
     if (drag?.handle?.key.startsWith('range:') && drag.change)
       syncRangeControls(drag.change.operations[0], true)
+    if (view.transformDrag) syncRotation()
     view.transformDrag = null
     if (view.transformed && !app.draft) {
       view.transformed = null
@@ -500,13 +557,13 @@ export function gestures(app) {
         return
       }
       if (!e || box) {
-        drag = { ...d, type: 'box', keep: ev.shiftKey, devices }
+        drag = { ...d, type: 'box', keep: ev.shiftKey, devices, ids: new Set() }
         if (!devices && box && view.mode === 'wires' && view.selection.size === 1) {
           const wire = hits.find((item) => item.wire && view.selection.has(item.id))
           const change = wirePoint(view, wire, d.world0)
           if (change && !change.remove) drag.insert = { op: 'route', id: wire.id, nodes: change.nodes }
         }
-        if (!ev.shiftKey && !drag.insert) app.select([])
+        view.hover = null
         return
       }
       const ids = new Set(view.selection)
@@ -539,10 +596,12 @@ export function gestures(app) {
           if (drag.handle.key === 'transform') {
             const op = adjustSelection(view, drag.handle, pointer, ev)
             const last = drag.change?.operations[0]
-            if (op.rotation === last?.rotation && op.scale === last?.scale) break
+            if (op.rotation === last?.rotation && op.scale === last?.scale) return
             drag.change = { operations: [op], label: '变换选区' }
             drag.rotation = op.rotation
             drag.scale = op.scale
+            if (op.rotation !== undefined && op.ids.length === 1) syncRotation(op.rotation)
+            if (ev.type === 'pointerup') return
             drag.next = op
             const active = drag
             app.run(() => previewSelection(app, active))
@@ -603,8 +662,12 @@ export function gestures(app) {
           break
         }
         case 'layout':
-        case 'box':
           drag.rect = between(drag.world0, pworld(ev)).map(Math.round)
+          break
+        case 'box':
+          drag.rect = between(drag.world0, pworld(ev))
+          boxModifiers(ev)
+          view.marquee = drag
           break
         case 'measure':
           measure = [drag.start, pointer.world]
@@ -617,6 +680,15 @@ export function gestures(app) {
             rect: drag.rect,
             ...(e.turret && drag.scale ? { turret: { ...e.turret, scale: drag.nextScale } } : {}),
             attrs: { ...e.attrs, ...(drag.scale ? { Scale: drag.nextScale } : {}) },
+          }
+          const [ax, ay] = resizeAnchor(drag.frame, drag.dir)
+          const [bx, by] = resizeAnchor(view.selectionFrame(view.preview), drag.dir)
+          const shiftX = Math.round(ax - bx)
+          const shiftY = Math.round(by - ay)
+          if (shiftX || shiftY) {
+            drag.rect[0] += shiftX
+            drag.rect[1] += shiftY
+            view.preview = { ...view.preview, rect: drag.rect }
           }
           return app.previewChange()
         }
@@ -669,6 +741,17 @@ export function gestures(app) {
       if (ev.button === 2 || !drag) return
       pointerMove(ev)
       const d = drag
+      if (d?.handle?.key === 'transform') {
+        drag = view.transformDrag = null
+        try {
+          if (d.change && d.revision === app.scene.revision && (d.rotation % 360 || (d.scale ?? 1) !== 1))
+            await app.edit(d.change.operations, d.change.label)
+        } finally {
+          syncRotation()
+          reset()
+        }
+        return
+      }
       reset()
       if (!d || app.scene.revision !== d.revision) return
       if (d.layout && d.layout === app.layout) {
@@ -677,10 +760,7 @@ export function gestures(app) {
         return
       }
       if (d.type === 'control') {
-        if (d.moved && d.change) {
-          if (d.handle.key === 'transform' && !(d.rotation % 360) && (d.scale ?? 1) === 1) return
-          await app.edit(d.change.operations, d.change.label)
-        }
+        if (d.moved && d.change) await app.edit(d.change.operations, d.change.label)
       } else if (d.type === 'move') {
         const [dx, dy] = d.delta || [0, 0]
         if (dx || dy) await app.edit([{ op: 'move', ids: app.getIds(), dx, dy }], '移动对象')
@@ -695,11 +775,9 @@ export function gestures(app) {
         await insert(d.key, r, ev.shiftKey)
       } else if (d.type === 'box' && d.insert && !d.moved) {
         await app.edit([d.insert], '添加折点')
-      } else if (d.type === 'box' && d.rect) {
-        const hits = view.order.filter(
-          (e) => (!d.devices || e.pins?.length) && view.selectable(e) && inBox(e, d.rect, ev.altKey)
-        )
-        app.select([...(d.keep ? view.selection : []), ...hits.map((e) => e.id)])
+      } else if (d.type === 'box') {
+        if (d.rect) app.select([...boxSelection(d)])
+        else if (!d.keep) app.select([])
       } else if (d.type === 'resize' && d.rect) {
         const e = view.byId[d.id],
           p = app.catalog.prefabs[e.key]
@@ -782,6 +860,16 @@ export function gestures(app) {
         (ev.target.id === 'snap-settings' && [' ', 'Enter'].includes(ev.key))
       )
         return
+      if (drag?.type === 'box') {
+        if (ev.key === 'Escape') {
+          ev.preventDefault()
+          reset()
+        } else if (!ev.repeat && (ev.key === 'Alt' || ev.key === 'Shift')) {
+          boxModifiers(ev)
+          app.draw()
+        }
+        return
+      }
       if (ev.key === 'Alt' && !ev.repeat && cursor && (drag?.type === 'move' || app.prefab))
         pointerMove({ ...cursor, altKey: true })
       const menu = $('#popup')
@@ -930,9 +1018,9 @@ export function gestures(app) {
             '？': 'help',
             '/': 'search',
           }[key]
-      if (key === 'tab' && ev.target === board) {
+      if (key === 'tab' && !cmd && !ev.shiftKey && ev.target === board) {
         ev.preventDefault()
-        app.action('panels')
+        if (!ev.repeat && !drag) app.action('panels')
         return
       }
       if (a) {
@@ -961,6 +1049,10 @@ export function gestures(app) {
     })
   )
   window.addEventListener('keyup', (ev) => {
+    if (drag?.type === 'box' && (ev.key === 'Alt' || ev.key === 'Shift')) {
+      boxModifiers(ev)
+      app.draw()
+    }
     if (ev.key === 'Alt' && cursor && (drag?.type === 'move' || app.prefab))
       pointerMove({ ...cursor, altKey: false })
     if (ev.key === ' ') {

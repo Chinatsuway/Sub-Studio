@@ -127,7 +127,7 @@ export function toast(message, bad = false, symbol = bad ? 'circle-alert' : 'cir
   el.hidden = false
   el.classList.toggle('error', bad)
   el.innerHTML = icon(symbol, 18) + '<span>' + esc(message) + '</span>'
-  el.timer = setTimeout(() => (el.hidden = true), bad ? 6200 : 2900)
+  el.timer = setTimeout(() => (el.hidden = true), bad || message.length > 32 ? 8000 : 2900)
 }
 export function dialog(title, content, actions = '', className = '') {
   const m = $('#modal')

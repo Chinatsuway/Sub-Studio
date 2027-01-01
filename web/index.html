@@ -94,8 +94,10 @@
     <div id="stage">
       <canvas id="board" tabindex="0" aria-label="蓝图画布" aria-keyshortcuts="E F I F1"></canvas>
       <div id="hint" hidden></div>
+      <output id="box-count" hidden></output>
       <div id="canvas-stamp" aria-hidden="true"></div>
       <div id="view-menu" class="float">
+        <output id="light-status" hidden>正在准备灯光…</output>
         <button data-action="modes" aria-label="切换视图"></button>
         <button data-action="lighting" aria-label="灯光预览" aria-keyshortcuts="I" aria-pressed="false" title="灯光预览 (I)"><i data-icon="lightbulb"></i><span>灯光</span></button>
         <button data-action="clean" title="纯净预览 (P)"><i data-icon="eye"></i></button>
@@ -105,7 +107,7 @@
         <button data-action="actual" title="原始大小" id="percent">100%</button>
         <button data-action="in" title="放大"><i data-icon="plus"></i></button>
         <button data-action="fit" title="适应全图 (Home)"><i data-icon="maximize"></i></button>
-        <button data-action="panels" title="切换面板 (Tab)"><i data-icon="expand"></i></button>
+        <button data-action="panels" title="画布专注模式 (Tab)" aria-label="画布专注模式" aria-keyshortcuts="Tab" aria-pressed="false"><i data-icon="expand"></i></button>
       </div>
       <div id="tip" hidden></div>
     </div>
@@ -127,6 +129,9 @@
     <div class="navigation-footer"><button type="button" data-pan-switch aria-label="WASD 移动视野"></button><button data-action="help" title="查看快捷键 (F1 / ?)" aria-keyshortcuts="F1 ?"><i data-icon="keyboard"></i><span>快捷键</span></button></div>
   </footer>
   <section id="device" role="region" aria-labelledby="device-title" hidden></section>
+  <div id="focus-controls" class="float">
+    <button data-action="inspect-panel" aria-controls="right" aria-expanded="false"><i data-icon="panel-right"></i>属性</button>
+  </div>
 </div>
 <div id="popup" hidden></div>
 <div id="toast" role="status" aria-live="polite" hidden></div>

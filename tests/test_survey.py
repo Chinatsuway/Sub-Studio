@@ -176,6 +176,67 @@ class SurveyTests(unittest.TestCase):
         self.assertEqual(len(s.undo_list), 1)
         self.assertEqual(s.dispatch(dict(action="scene", main=True))["scope"], -1)
 
+    def test_edited_scene_matches_full_load_after_wire_and_component_changes(self):
+        s = self.studio
+        s._open(self.boat("Dugong").root, None, "import")
+        for op in (
+            dict(op="move", ids=[274], dx=16, dy=0),
+            dict(op="set", id=274, component="Pump", attrs={"MaxFlow": 720}),
+            dict(op="remove", ids=[274]),
+        ):
+            s.dispatch(dict(action="edit", revision=s.revision, session=s.session, operations=[op], dryRun=False))
+            fresh = Scene(s.root, s.catalog, marks=s.marks)
+            self.assertEqual(s.scene.data(), fresh.data())
+            self.assertEqual(s.scene.checks, fresh.checks)
+            self.assertEqual(s.scene.inspect(328, depth=2), fresh.inspect(328, depth=2))
+
+    def test_local_motion_delta_matches_rebuilt_scene_and_wire_geometry(self):
+        s = self.studio
+        s._open(self.boat("Dugong").root, None, "import")
+        for op in (
+            dict(op="move", id=240, dx=32, dy=0),
+            dict(op="transform", ids=[240], rotation=15, scale=1.1),
+            dict(op="move", id=6, dx=4000, dy=0),
+            dict(op="move", id=274, dx=4000, dy=0),
+        ):
+            before = s.scene.data()
+            reply = s.dispatch(dict(action="edit", revision=s.revision, session=s.session,
+                                    operations=[op], dryRun=False, sceneDelta=True))
+            full = Scene(s.root, s.catalog, marks=s.marks)
+            self.assertEqual(s.scene.data(), full.data())
+            self.assertEqual(s.scene.checks, full.checks)
+            self.assertEqual(s.scene.endpoints, full.endpoints)
+            rows = before["entities"].copy()
+            for index, row in reply["entityUpdates"].items():
+                rows[index] = row
+            self.assertEqual(rows, full.data()["entities"])
+            self.assertEqual(reply["monitorBounds"], full.data()["monitorBounds"])
+
+    def test_wire_history_does_not_share_mutable_endpoints(self):
+        s = self.studio
+        root = self.boat("Dugong").root
+        for link in root.findall(".//ConnectionPanel/*/link[@w='594']"):
+            link.attrib.pop("i", None)
+        s._open(root, None, "import")
+
+        def call(action, **args):
+            return s.dispatch(dict(action=action, session=s.session, revision=s.revision, **args))
+
+        before = deepcopy(s.scene.data())
+        ops = [
+            {"op": "rewire", "id": 594, "from": [328, "power"], "to": [323, "power"]},
+            dict(op="move", ids=[274], dx=16, dy=0),
+        ]
+        call("scene", operations=ops)
+        self.assertEqual(s.scene.data(), before)
+        call("edit", operations=ops, dryRun=False)
+        after = deepcopy(s.scene.data())
+        self.assertEqual({end["id"] for end in s.scene.get(594)["endpoints"]}, {323, 274})
+        call("undo")
+        self.assertEqual(s.scene.data(), before)
+        call("redo")
+        self.assertEqual(s.scene.data(), after)
+
     def test_preview_reports_implicit_changes_and_cascade(self):
         s = self.studio
         s._open(deepcopy(self.boat("Dugong").root), None, "import")

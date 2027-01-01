@@ -24,7 +24,7 @@ function hardpoint(p) {
   const swap = p.turret.swap
   return (
     list(p.tags).includes('hardpoint') ||
-    (swap && !swap.canBuy && !swap.uninstall && !p.turret.barrel && !p.turret.spinning?.length)
+    (swap && !swap.canBuy && !swap.uninstall && !p.turret.barrel && !p.turret.spinning?.length && !p.turret.charge?.length)
   )
 }
 

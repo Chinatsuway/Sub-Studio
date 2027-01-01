@@ -106,3 +106,55 @@ class TransparentItemTests(unittest.TestCase):
         lock.click()
         p.locator('[data-eye="透明"]').click()
         self.assertEqual(self.hits(point), [back])
+
+    def test_transparent_device_over_a_wall(self):
+        p = self.page
+        wall, box = self.add_entities(
+            dict(op="add", kind="Structure", identifier="bwbc", rect=[-120, 90, 260, 210]),
+            dict(op="add", identifier="junctionbox", x=0, y=0, attrs=dict(SpriteColor="0,0,0,0", Rotation=45)),
+        )
+        point = center(self.inspect(box)["rect"])
+        self.focus()
+        self.assertEqual(self.hits(point), [wall, box])
+        p.keyboard.down("Alt")
+        for target in (wall, box, wall):
+            p.mouse.click(*self.screen(point))
+            self.wait_state(selected=[target])
+        p.keyboard.up("Alt")
+        self.drag([-55, 50], [130, -128], "Control")
+        self.wait_state(selected=[box])
+        self.assertEqual(self.hits(point), [box, wall])
+        self.focus("wires")
+        self.drag([20, -35], [36, -51], "Control", "Alt")
+        self.assertCountEqual(self.state()["selected"], [wall, box])
+        self.focus("clean")
+        self.drag([20, -35], [36, -51], "Control", "Alt")
+        self.wait_state(selected=[wall])
+
+    def test_scrolling_preserves_texture_hit_testing(self):
+        p = self.page
+        cabinet, display = self.add_entities(
+            dict(op="add", identifier="mediumwindowedsteelcabinet", x=10, y=200, attrs=dict(Scale=1, flippedx=True)),
+            {"op": "add", "identifier": "textdisplay", "x": -140, "y": 80, "as": "lcd"},
+            dict(op="set", id="lcd", component="ItemLabel", attrs=dict(Text="0123456789" * 4, ScrollSpeed=80)),
+        )
+        self.call("focus", ids=[display], mode="design", rect=[-250, 260, 600, 520])
+        p.evaluate("SubStudio.ready()")
+        self.assertFalse(p.locator('.inspected [data-rotation], .inspected [data-field="Rotation"]:not([data-component])').count())
+        x, y, w, h = self.inspect(cabinet)["rect"]
+        point = [x + w / 2 - 73, y - h / 2 + 164.5]
+        self.assertEqual(self.hits(point), [])
+        p.evaluate("""async () => {
+            const {View} = await import('./view.js')
+            const draw = View.prototype.draw
+            window.framesDrawn = 0
+            View.prototype.draw = function(...args) {
+              if (this.scrolling) window.framesDrawn++
+              return draw.apply(this, args)
+            }
+        }""")
+        p.wait_for_function("() => framesDrawn >= 20")
+        self.assertEqual(self.hits(point), [])
+        x, y = point
+        self.drag([x - 2, y + 3], [x + 2, y - 4], "Control", "Alt")
+        self.wait_state(selected=[])

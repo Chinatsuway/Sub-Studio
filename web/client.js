@@ -39,3 +39,18 @@ export async function waitForStudio() {
 export function guard(s) {
   return { revision: s.revision, session: s.session }
 }
+
+export async function changeScene(base, operations, edit) {
+  const next = await call(edit ? 'edit' : 'scene', {
+    ...guard(base),
+    operations,
+    sceneDelta: true,
+    ...edit,
+  })
+  if (next.entityUpdates) {
+    next.entities = Object.assign(base.entities.slice(), next.entityUpdates)
+    next.attached ??= base.attached
+    delete next.entityUpdates
+  }
+  return next
+}

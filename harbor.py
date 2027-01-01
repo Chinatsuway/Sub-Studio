@@ -2,9 +2,8 @@ import hashlib
 import json
 import re
 import xml.etree.ElementTree as ET
-from contextlib import ExitStack
 
-from blueprint import atomic_save, file_stamp
+from blueprint import file_stamp
 from mod_loader import _fields
 from textures import asset_folder
 
@@ -281,7 +280,7 @@ def stamps(source):
             if (source.parent / name).is_file()}
 
 
-def update_package(source, root, data, prior, content):
+def package_changes(source, root, data, prior):
     folder = source.parent
     if not prior or prior != stamps(source):
         raise ValueError("本地 Mod 的港口配置已变化，请重新打开或另存为新 Mod。")
@@ -304,15 +303,4 @@ def update_package(source, root, data, prior, content):
     changes = documents(root, data)
     if not entries:
         changes["filelist.xml"] = _xml(manifest)
-    changes[source.name] = content
-    with ExitStack() as revert:
-        for file, payload in changes.items():
-            path = folder / file
-            exists = file in prior or path == source
-            old = path.read_bytes() if exists else None
-            atomic_save(path, payload, replace=exists)
-            if exists:
-                revert.callback(atomic_save, path, old, replace=True)
-            else:
-                revert.callback(path.unlink)
-        revert.pop_all()
+    return changes

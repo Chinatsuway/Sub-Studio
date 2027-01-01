@@ -3,6 +3,8 @@ from __future__ import annotations
 import hashlib
 import json
 from collections import Counter, defaultdict
+from copy import copy
+from functools import cached_property
 from math import cos, isfinite, radians, sin
 from xml.etree import ElementTree as ET
 
@@ -160,6 +162,17 @@ def center(rect):
     return [rect[0] + rect[2] / 2, rect[1] - rect[3] / 2]
 
 
+def _check_components(data):
+    return [
+        c for c in data["components"]
+        if c["name"].lower() not in ("lightcomponent", "itemlabel", "wire")
+    ]
+
+
+def _wire_bounds(nodes):
+    return union([x - 2, y + 2, 4, 4] for x, y in nodes)
+
+
 def gap_probes(gap):
     x, y, w, h = gap["rect"]
     if gap["horizontal"]:
@@ -199,7 +212,7 @@ def components(element, catalog, full=False):
                 catalog.texts.get(label.strip().lower(), label.strip())
                 for label in _get(child, "Labels").split(",")
             ]
-        if element.tag == "Item" and (name in INSTRUMENTS or full):
+        if element.tag == "Item" and (name in INSTRUMENTS or name == "itemlabel" or full):
             if prefab is None:
                 key = catalog.key("Item", _get(element, "identifier"))
                 prefab = getattr(catalog, "definitions", {}).get(key, ())
@@ -223,7 +236,11 @@ def components(element, catalog, full=False):
             }
             row["effective"] = light_values(values)
         elif name == "itemlabel":
-            values = {k.lower(): v for k, v in child.attrib.items()}
+            values = {k.lower(): v for k, v in row.get("defaults", {}).items()}
+            values.update((k.lower(), v) for k, v in child.attrib.items())
+            values.update((k.lower(), v) for k, v in row.get("loaded", {}).items())
+            row["effective"] = values
+            row.pop("defaults", None)
             text = values.get("text", "")
             if values.get("ignorelocalization", "false").lower() != "true":
                 row["displayText"] = catalog.texts.get(text.lower(), text)
@@ -372,7 +389,7 @@ def page(items, args):
 
 
 class Scene:
-    def __init__(self, root: ET.Element, catalog, *, embedded=True, scope=-1, marks=()):
+    def __init__(self, root: ET.Element, catalog, *, embedded=True, scope=-1, marks=(), previous=None):
         self.root, self.catalog = root, catalog
         self.meta = metadata(root)
         self.kind = kind_of(root)
@@ -387,7 +404,8 @@ class Scene:
         self.types = Counter()
         self.endpoints = defaultdict(list)
         self.passages = defaultdict(list)
-        self._load()
+        self._local = {}
+        self._load(previous)
         self._relate()
         self._diagnose()
         from blueprint_checks import check
@@ -438,79 +456,151 @@ class Scene:
     def issue(self, code, text, *ids, severity="warning", **details):
         self.issues.append(dict(code=code, text=text, ids=list(ids), severity=severity, **details))
 
-    def _load(self):
+    def _load(self, previous):
+        reuse = previous._local if previous is not None and previous.catalog is self.catalog else {}
         for element in self.root:
             kind = element.tag
             if kind not in NAMES:
                 continue
-            attrs = element.attrib
-            values = {k.lower(): v for k, v in attrs.items()}
-            if "id" not in values:
+            raw_id = _get(element, "ID", None)
+            if raw_id is None:
                 self.issue("missing-id", f"{kind} 缺少 ID", severity="error", key=kind)
                 continue
-            id_ = int(values["id"])
+            id_ = int(raw_id)
             if id_ in self.elements:
                 raise ValueError(f"蓝图含重复 ID #{id_}，请先核对源文件。")
             self.elements[id_] = element
-            identifier = values.get("identifier", "").lower()
-            key = self.catalog.key(kind, identifier)
-            prefab = self.catalog.prefabs.get(key, {})
-            name = prefab.get("name") or values.get("name") or identifier or NAMES[kind]
-            rect = effective_rect(element, self.catalog)
-            if kind == "WayPoint":
-                name = SPAWN.get(values.get("spawn", "Path"), "路径点")
-                if values.get("job"):
-                    name += " · " + self.catalog.texts.get("jobname." + values["job"], values["job"])
-            if kind == "Hull":
-                room_key = values.get("roomname", "")
-                name = self.catalog.texts.get(room_key.lower(), room_key) or "未命名舱室"
-            layer = values.get("layer", "")
-            if layer:
-                self.layers[layer] += 1
-            info = dict(
-                id=id_,
-                kind=kind,
-                identifier=identifier,
-                key=key,
-                name=name,
-                rect=rect,
-                layer=layer,
-                attrs=attrs,
-                depth=float(values.get("spritedepth", prefab.get("depth", 0.5))),
-                package=prefab.get("package", ""),
-                links=links(element),
-                hidden=values.get("hiddeningame", "").lower() == "true",
-                disabled=values.get("isdisabled", "").lower() == "true",
-                components=components(element, self.catalog),
-            )
-            if kind == "Gap":
-                info["horizontal"] = (
-                    values["horizontal"].lower() == "true" if "horizontal" in values else rect[3] > rect[2]
-                )
-            if kind == "Item":
-                info.update(describe(element, self.catalog))
-                if prefab.get("pickable") and any(
-                    str(c.tag).lower() in {"holdable", "throwable", "meleeweapon"}
-                    and _get(c, "attached").lower() == "true"
-                    for c in element
-                ):
-                    info["attached"] = True
-                if prefab.get("monitorIcon") and values.get("noninteractable", "false").lower() != "true":
-                    condition = item_condition(values, self.catalog.definitions.get(key))
-                    info["monitorCondition"] = round(condition * 100, 4)
-                if ranges := device_ranges(element, prefab, self.catalog):
-                    info["ranges"] = ranges
-                for pin in info["pins"]:
-                    for i, wire in enumerate(pin["wires"]):
-                        self.endpoints[wire].append(
-                            dict(id=id_, pin=pin["name"], end=pin["ends"][i], power=pin["power"])
-                        )
+            local = reuse.get(id_)
+            if (
+                local is None or previous.elements[id_] is not element
+                or local[0] is not self.catalog.prefabs.get(local[1]["key"])
+            ):
+                local = self._parse_entity(element, id_)
+            self._local[id_] = local
+            prefab, data = local
+            info = data.copy()
+            info["attrs"] = element.attrib
+            self.entities[id_] = info
+            self.types[kind] += 1
+            if info["layer"]:
+                self.layers[info["layer"]] += 1
             if kind == "Hull":
                 self.rooms.append(info)
             if kind in ("Item", "Structure") and not prefab:
-                self.issue("prefab", f"#{id_} 找不到 {name} 的定义，检查已启用的 Mod", id_)
-            self.entities[id_] = info
-            self.types[kind] += 1
+                self.issue("prefab", f"#{id_} 找不到 {info['name']} 的定义，检查已启用的 Mod", id_)
+            for pin in info.get("pins", ()):
+                for wire, end in zip(pin["wires"], pin["ends"]):
+                    self.endpoints[wire].append(dict(id=id_, pin=pin["name"], end=end, power=pin["power"]))
+
+    def _parse_entity(self, element, id_):
+        kind = element.tag
+        values = {k.lower(): v for k, v in element.attrib.items()}
+        identifier = values.get("identifier", "").lower()
+        key = self.catalog.key(kind, identifier)
+        definition = self.catalog.prefabs.get(key)
+        prefab = definition or {}
+        name = prefab.get("name") or values.get("name") or identifier or NAMES[kind]
+        rect = effective_rect(element, self.catalog)
+        if kind == "WayPoint":
+            name = SPAWN.get(values.get("spawn", "Path"), "路径点")
+            if values.get("job"):
+                name += " · " + self.catalog.texts.get("jobname." + values["job"], values["job"])
+        if kind == "Hull":
+            room_key = values.get("roomname", "")
+            name = self.catalog.texts.get(room_key.lower(), room_key) or "未命名舱室"
+        info = dict(
+            id=id_,
+            kind=kind,
+            identifier=identifier,
+            key=key,
+            name=name,
+            rect=rect,
+            layer=values.get("layer", ""),
+            depth=float(values.get("spritedepth", prefab.get("depth", 0.5))),
+            package=prefab.get("package", ""),
+            links=links(element),
+            hidden=values.get("hiddeningame", "").lower() == "true",
+            disabled=values.get("isdisabled", "").lower() == "true",
+            components=components(element, self.catalog),
+        )
+        if kind == "Gap":
+            info["horizontal"] = (
+                values["horizontal"].lower() == "true" if "horizontal" in values else rect[3] > rect[2]
+            )
+        if kind == "Item":
+            info.update(describe(element, self.catalog))
+            if prefab.get("pickable") and any(
+                str(c.tag).lower() in {"holdable", "throwable", "meleeweapon"}
+                and _get(c, "attached").lower() == "true"
+                for c in element
+            ):
+                info["attached"] = True
+            if prefab.get("monitorIcon") and values.get("noninteractable", "false").lower() != "true":
+                condition = item_condition(values, self.catalog.definitions.get(key))
+                info["monitorCondition"] = round(condition * 100, 4)
+            if ranges := device_ranges(element, prefab, self.catalog):
+                info["ranges"] = ranges
+        return definition, info
+
+    def _assign_room(self, entity, rect):
+        xy = center(rect)
+        room_id = next((r["id"] for r in self.rooms if contains(r["rect"], xy)), None)
+        if room_id is None:
+            entity.pop("room", None)
+        else:
+            entity["room"] = room_id
+
+    def _geometry_edit(self, root):
+        from crew_paths import door_settings
+
+        if self.attached or any(
+            prefab is not self.catalog.prefabs.get(row["key"]) for prefab, row in self._local.values()
+        ):
+            return None
+        scene = copy(self)
+        scene.root = root
+        scene.elements = self.elements.copy()
+        scene.entities = self.entities.copy()
+        scene._local = self._local.copy()
+        for original, element in zip(self.root, root, strict=True):
+            if element is original:
+                continue
+            if element.tag not in ("Item", "Structure"):
+                return None
+            n = int(_get(element, "ID"))
+            old = self.entities[n]
+            prefab, data = self._local[n]
+            if "parent" in old or old.get("contents") or "gapId" in old or "circuit" in old:
+                return None
+            if element.tag == "Structure":
+                if prefab and prefab.get("hasBody"):
+                    return None
+            elif door_settings(self, old) or any(
+                c["name"].lower() in ("pump", "oxygengenerator") for c in old["components"]
+            ):
+                return None
+            local = scene._parse_entity(element, n)
+            updated = local[1]
+            if (min(data["rect"][2:]) <= 0) != (min(updated["rect"][2:]) <= 0):
+                return None
+            if data.keys() != updated.keys() or _check_components(data) != _check_components(updated):
+                return None
+            if original.find("Wire") is None and element.find("Wire") is not None:
+                return None
+            if element.tag == "Item":
+                definition = self.catalog.definitions.get(old["key"], ())
+                if any(str(c.tag).lower() == "staticbody" for c in definition):
+                    scene.__dict__.pop("monitor_bounds", None)
+            scene.elements[n] = element
+            scene._local[n] = local
+            row = scene.entities[n] = old | updated
+            row["attrs"] = element.attrib
+            if row.get("nodes"):
+                row["rect"] = _wire_bounds(row["nodes"])
+            elif not row.get("wire"):
+                scene._assign_room(row, row["rect"])
+        scene.bounds = union(scene._bounds())
+        return scene
 
     def _relate(self):
         docking_ports = {s.get("linkedto") for s in self.root.findall("LinkedSubmarine")}
@@ -555,7 +645,7 @@ class Scene:
                 e["wire"] = True
                 e["endpoints"] = sorted(self.endpoints.get(id_, []), key=lambda ep: ep["end"] or 0)
                 if e.get("nodes"):
-                    e["rect"] = union([x - 2, y + 2, 4, 4] for x, y in e["nodes"])
+                    e["rect"] = _wire_bounds(e["nodes"])
                 self.types["Wire"] += 1
         for id_, e in self.entities.items():
             if e["kind"] != "Hull" and (not e.get("wire") or e.get("parent")):
@@ -573,10 +663,7 @@ class Scene:
                     top = self.entities[top["parent"]]
                 if top is not e:
                     e["host"] = top["id"]
-                xy = center(top["rect"])
-                room_id = next((r["id"] for r in self.rooms if contains(r["rect"], xy)), None)
-                if room_id is not None:
-                    e["room"] = room_id
+                self._assign_room(e, top["rect"])
         for wire, endpoints in self.endpoints.items():
             if wire not in self.entities or self.elements[wire].find("Wire") is None:
                 self.issue(
@@ -623,20 +710,34 @@ class Scene:
                         "overlap", f"舱室 #{a['id']} 与 #{b['id']} 重叠 {dx:g} × {dy:g} px", a["id"], b["id"]
                     )
 
-    def data(self):
-        return dict(
+    @cached_property
+    def monitor_bounds(self):
+        return physical_bounds(self.root, self.catalog) if self.rooms else None
+
+    def data(self, previous=None):
+        data = dict(
             meta=self.meta,
             display=self.display,
             kind=self.kind,
             counts=dict(self.types),
-            entities=list(self.entities.values()),
             bounds=self.bounds,
-            monitorBounds=physical_bounds(self.root, self.catalog) if self.rooms else None,
+            monitorBounds=self.monitor_bounds,
             issues=self.issues,
             unimportantIssues=self.unimportant_issues,
             layers=dict(self.layers),
-            attached=self.attached,
         )
+        if previous is None or previous.catalog is not self.catalog or self.entities.keys() != previous.entities.keys():
+            data["entities"] = list(self.entities.values())
+            data["attached"] = self.attached
+        else:
+            data["entityUpdates"] = {
+                i: row
+                for i, (old, row) in enumerate(zip(previous.entities.values(), self.entities.values()))
+                if old != row
+            }
+            if self.attached != previous.attached:
+                data["attached"] = self.attached
+        return data
 
     def overview(self):
         counts = Counter(

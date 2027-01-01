@@ -96,7 +96,7 @@ class CampaignOutput:
                 atomic_save(path, ship)
             else:
                 root.set("name", names["modName"])
-                path = self.library.publish(root, self.version, None, None, False)
+                path = self.library.publish(root, self.version)
         except (OSError, ValueError):
             if created:
                 reference.unlink(missing_ok=True)

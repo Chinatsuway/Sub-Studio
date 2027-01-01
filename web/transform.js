@@ -1,8 +1,11 @@
-import { call, guard } from './client.js'
+import { changeScene } from './client.js'
+import { rotationOf } from './art.js'
 import { angleAt, angleDelta } from './turret.js'
 
 const rad = Math.PI / 180
 const round = (v) => +v.toFixed(5)
+export const degrees = (angle) => round(((angle % 360) + 360) % 360) % 360
+
 export function moveTargets(view, ids) {
   const targets = new Set(ids.flatMap((id) => view.byId[id]?.doorIds ?? id))
   return [...targets].map((id) => view.byId[id]).filter(Boolean)
@@ -57,20 +60,35 @@ function drawConflicts(view, g) {
 export function transformHandle(view, g) {
   drawConflicts(view, g)
   const { rotation, scale } = view.transform
-  const pivot = pivotOf(view, [...view.selection])
+  const ids = [...view.selection]
+  const pivot = pivotOf(view, ids)
   if (!pivot) return null
   const origin = view.screen(...pivot)
   const [x, y] = origin
   if (x < 0 || y < 0 || x >= view.w || y >= view.h) return null
+  const entity = ids.length === 1 ? view.byId[ids[0]] : null
+  const single = rotation && ['Item', 'Structure'].includes(entity?.kind) ? entity : null
+  const base = single ? degrees(rotationOf(single, view.prefabs[single.key])) : 0
+  const absolute = single && !view.transform.relative
+  const drag = view.transformDrag
+  const angle = drag?.rotation ?? 0
+  const factor = drag?.scale ?? 1
+  const final = degrees(base + angle)
   const spaces = [view.w - x - 35, view.h - y - 82, x - 51, y - 51]
   const arm = spaces[0] >= 135 ? 0 : spaces.indexOf(Math.max(...spaces))
-  const length = Math.max(38, Math.min(135, spaces[arm]))
-  const drag = view.transformDrag
-  const angle = drag?.rotation ?? 0,
-    factor = drag?.scale ?? 1
-  const a = (arm * Math.PI) / 2 + angle * rad
+  const start = absolute ? base : arm * 90
+  const a = (start + angle) * rad
+  let length = drag?.handle?.length ?? Math.max(38, Math.min(135, spaces[arm]))
+  if (absolute && !drag?.handle) {
+    const dx = Math.cos(a)
+    const dy = Math.sin(a)
+    const horizontal = dx ? (dx < 0 ? spaces[2] : spaces[0]) / Math.abs(dx) : Infinity
+    const vertical = dy ? (dy < 0 ? spaces[3] : spaces[1]) / Math.abs(dy) : Infinity
+    length = Math.max(24, Math.min(135, horizontal, vertical))
+  }
   const pt = [x + Math.cos(a) * length * factor, y + Math.sin(a) * length * factor]
-  const title = [rotation ? '旋转' : '', scale ? '缩放' : ''].filter(Boolean).join('和')
+  const mode = absolute ? '绝对旋转' : '相对旋转'
+  const title = [rotation ? mode : '', scale ? '缩放' : ''].filter(Boolean).join('和')
   g.save()
   g.lineWidth = 1
   g.strokeStyle = '#ffc930be'
@@ -101,10 +119,11 @@ export function transformHandle(view, g) {
   g.strokeRect(-8, -8, 16, 16)
   g.fillStyle = '#07191b'
   g.fillRect(-2, -2, 4, 4)
-  const text = [rotation ? round(angle) + '°' : '', scale ? '×' + round(factor) : '']
-    .filter(Boolean)
-    .join('   ')
-  g.font = 'bold 12px Consolas,monospace'
+  const delta = (angle > 0 ? '+' : '') + round(angle) + '°'
+  const turn = absolute ? `绝对 ${final}°` : `相对 ${delta}` + (single ? ` → ${final}°` : '')
+  const text = [rotation ? turn : '', scale ? '×' + round(factor) : ''].filter(Boolean).join('   ')
+  g.font = 'bold 12px Consolas, "Microsoft YaHei UI", monospace'
+  g.textAlign = 'left'
   const width = Math.ceil(g.measureText(text).width) + 12
   const bx = Math.max(24 - pt[0], Math.min(view.w - pt[0] - width - 4, -width / 2))
   const by = pt[1] > 68 ? -34 : 15
@@ -113,7 +132,7 @@ export function transformHandle(view, g) {
   g.fillStyle = '#ffcb34'
   g.fillText(text, bx + 6, by + 10)
   g.restore()
-  return { key: 'transform', origin, pt, cursor: 'grab', title: title + '选区', length, angle: 0 }
+  return { key: 'transform', origin, pt, cursor: 'grab', title, length, angle: 0, snapBase: absolute ? base : 0 }
 }
 
 export function adjustSelection(view, handle, point, ev) {
@@ -126,8 +145,10 @@ export function adjustSelection(view, handle, point, ev) {
     handle.last = angle
   }
   const op = { op: 'transform', ids: [...view.selection] }
-  if (view.transform.rotation)
-    op.rotation = ev.shiftKey ? round(handle.angle) : Math.round(handle.angle / 5) * 5
+  if (view.transform.rotation) {
+    const { snapBase, angle } = handle
+    op.rotation = ev.shiftKey ? round(angle) : round(Math.round((snapBase + angle) / 5) * 5 - snapBase)
+  }
   if (view.transform.scale) {
     const k = dist / length
     op.scale = Math.max(0.01, ev.shiftKey ? round(k) : Math.round(k * 10) / 10)
@@ -143,7 +164,7 @@ export async function previewSelection(app, drag) {
     while (drag.next && view.transformDrag === drag) {
       const op = drag.next
       drag.next = null
-      const scene = await call('scene', { ...guard(app.scene), operations: [op] })
+      const scene = await changeScene(app.scene, [op])
       if (
         view.transformDrag !== drag ||
         app.scene.revision !== scene.revision ||

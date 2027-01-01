@@ -77,6 +77,20 @@ export function coordinate(value, i, owner) {
   const label = ['横坐标', '纵坐标', '宽度', '高度'][i]
   return `<div class="coordinate" ${helpFor(['X', 'Y', 'Width', 'Height'][i], owner)}><b>${['X', 'Y', '宽', '高'][i]}</b>${stepper(label, [1, i >= 2 ? 1 : undefined])}<input type="number" step="1" value="${esc(value)}" data-dim="${i}" aria-label="${label}"></div>`
 }
+export function rotationFields(angle, transform) {
+  return ['absolute', 'relative']
+    .map((mode) => {
+      const relative = mode === 'relative'
+      const label = relative ? '相对旋转' : '绝对旋转'
+      const active = !!transform?.rotation && !!transform.relative === relative
+      return `<div class="property rotation-field" ${helpFor('Rotation', mode)}>
+        <button type="button" data-action="rotation-${mode}" aria-pressed="${active}">${label}</button>
+        <div class="editor">${stepper(label, bounds.rotation)}<input type="number" step="any"
+          ${relative ? '' : 'data-field="Rotation"'} data-rotation="${mode}" aria-label="${label}角度"
+          value="${relative ? 0 : angle}"><span class="suffix">°</span></div></div>`
+    })
+    .join('')
+}
 export function field(key, value, e, component, index, prefab) {
   const lower = key.toLowerCase(),
     label = propertyName(key, component || e?.kind || '')
@@ -86,11 +100,21 @@ export function field(key, value, e, component, index, prefab) {
   const raw = String(value),
     safe = esc(raw)
   const isText = textFields.has(lower) || /^(msg\d*|color\d+)$/.test(lower)
+  const isColor = /color\d*$|^ambientlight$|tint$/i.test(key) && !isText
   const attr = `${data} aria-label="${esc(label)}"`
   const config = limits(key, e, prefab, component)
   let input,
     vector = false
-  if (!isText && /^(true|false)$/i.test(raw)) {
+  if (isColor) {
+    const picker = rgb.test(raw)
+      ? `<input type="color" value="#${raw
+          .split(',')
+          .slice(0, 3)
+          .map((c) => clamp(+c, 0, 255).toString(16).padStart(2, '0'))
+          .join('')}" data-tint aria-label="选择${esc(label)}">`
+      : ''
+    input = `${picker}<input type="text" ${attr} value="${safe}" placeholder="R,G,B 或 R,G,B,A">`
+  } else if (!isText && /^(true|false)$/i.test(raw)) {
     input = `<input type="checkbox" ${attr} ${raw.toLowerCase() === 'true' ? 'checked' : ''}>`
   } else if (
     pairNames.test(key) &&
@@ -105,13 +129,6 @@ export function field(key, value, e, component, index, prefab) {
         return `<div class="coordinate"><b>${axis}</b>${stepper(label + ' ' + axis, config || [1])}<input type="number" step="any" ${data} data-axis="${i}" aria-label="${esc(label + ' ' + axis)}" value="${esc(n.trim())}"></div>`
       })
       .join('')
-  } else if (/color\d*$|^ambientlight$/i.test(key) && rgb.test(raw)) {
-    const hex = raw
-      .split(',')
-      .slice(0, 3)
-      .map((c) => clamp(+c, 0, 255).toString(16).padStart(2, '0'))
-      .join('')
-    input = `<input type="color" value="#${hex}" data-tint aria-label="选择${esc(label)}"><input type="text" ${attr} value="${safe}">`
   } else if (!isText && decimal.test(raw)) {
     const spec = config || [Number.isInteger(+raw) ? 1 : 0.1]
     input = stepper(label, spec) + `<input type="number" step="any" ${attr} value="${safe}">`
@@ -135,6 +152,7 @@ function adjust(input, sign, modifiers) {
     spec.max === '' ? Infinity : +spec.max
   )
   input.value = String(value)
+  if (input.dataset.rotation) input.dispatchEvent(new Event('input', { bubbles: true }))
 }
 export function controlEvents(root) {
   let hold = null

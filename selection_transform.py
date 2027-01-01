@@ -133,7 +133,7 @@ def transform(batch, op):
         return round(px + x * c + y * s, 9), round(py - x * s + y * c, 9)
 
     for n, (scale, prefab, definition) in data.items():
-        e = batch.entities[n]
+        e = batch._writable(n)
         rect = edits.effective_rect(e, batch.catalog)
         tx, ty = project(*center(rect))
         wire = edits._child(e, "wire")

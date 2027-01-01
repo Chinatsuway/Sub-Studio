@@ -1,16 +1,8 @@
 import * as T from './vendor/three.module.min.js'
-import { smoothStep } from './math.js'
+import { randomSequence, smoothStep } from './math.js'
 
 const pi = Math.PI,
   tau = pi * 2
-
-function randomSequence() {
-  let state = 367
-  return () => {
-    state = (state * 16807) % 2147483647
-    return state / 2147483647
-  }
-}
 
 const vertex = `
 varying vec2 coord;
@@ -164,7 +156,7 @@ function stack(scene) {
 }
 
 function dustField(scene) {
-  const rand = randomSequence()
+  const rand = randomSequence(367)
   const count = 1420
   const metal = new T.MeshStandardMaterial({ roughness: 0.31, metalness: 0.44 })
   const cubes = new T.InstancedMesh(new T.BoxGeometry(1, 1, 1), metal, count)

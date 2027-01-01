@@ -155,6 +155,40 @@ class EditorTests(unittest.TestCase):
         self.page.evaluate("SubStudio.ready()")
         return next(h["point"] for h in self.state()["controls"] if h["key"] == key)
 
+    def test_turret_layers_follow_aim(self):
+        self.call("new", kind="Player", name="炮管", discard=True)
+        guns = self.add_entities(*(
+            dict(op="add", identifier=key, x=i * 400, y=0)
+            for i, key in enumerate(("chaingun", "pulselaser"))
+        ))
+        for angle in (270, 225, 315):
+            self.add_entities(*(
+                dict(op="set", id=n, component="Turret", attrs=dict(RotationLimits=[angle-30, angle+30]))
+                for n in guns
+            ))
+            layers = self.page.evaluate("""async ids => {
+                const {Art, turretPose} = await import('./art.js')
+                const art = new Art()
+                const {prefabs} = await (await fetch('/api/catalog')).json()
+                const {entities} = await SubStudio.call('scene')
+                return ids.map(id => {
+                    const e = entities.find(row => row.id === id), p = prefabs[e.key]
+                    const pose = turretPose(e, p)
+                    return art.shapes(e, p).filter(s => s.sprite !== p.sprite).map(s => {
+                        const dx = (0.5-s.sprite.origin[0])*s.width, dy = (0.5-s.sprite.origin[1])*s.height
+                        const x = s.cx-pose.x, y = s.cy-pose.y, c = Math.cos(s.angle), b = Math.sin(s.angle)
+                        return [Math.round(s.angle*180/Math.PI)%360, Math.round(c*x+b*y-dx), Math.round(c*y-b*x-dy)]
+                    })
+                })
+            }""", guns)
+            chain, laser = layers
+            self.assertEqual(len(chain), 6)
+            self.assertEqual(len(laser), 4)
+            self.assertEqual({a for a, _, _ in chain + laser}, {(angle + 90) % 360})
+            self.assertEqual({y for _, _, y in chain + laser}, {0})
+            self.assertEqual({x for _, x, _ in laser}, {0})
+            self.assertGreater(len({x for _, x, _ in chain}), 2)
+
     def test_turret_arc_crossing_zero_presets_and_cancel(self):
         p = self.page
         source = next(
@@ -239,6 +273,129 @@ class EditorTests(unittest.TestCase):
                 self.assertEqual(field.input_value(), before)
                 self.assertEqual(self.inspect(item)["components"], original["components"])
 
+    def test_rotation_fields_preview_commit_and_cancel(self):
+        p = self.page
+        self.call("new", kind="Player", name="设置角度", discard=True)
+        (wall,) = self.add_entities(
+            dict(op="add", kind="Structure", identifier="bwbc", rect=[-120, 40, 240, 80], attrs={"Rotation": 50})
+        )
+        self.call("focus", ids=[wall], mode="design", rect=[-300, 220, 600, 440])
+        absolute = p.get_by_label("绝对旋转角度", exact=True)
+        relative = p.get_by_label("相对旋转角度", exact=True)
+
+        def angle():
+            return float(self.inspect(wall)["attrs"]["Rotation"])
+
+        def outline(degrees):
+            p.evaluate("SubStudio.ready()")
+            a = math.radians(degrees)
+            c, s = math.cos(a), math.sin(a)
+            point = self.screen([60 * c + 40 * s, 40 * c - 60 * s])
+            yellow = self.board.evaluate(
+                '''(canvas, [x,y]) => {
+                  const r = canvas.getBoundingClientRect()
+                  const data = canvas.getContext('2d').getImageData(
+                    (x-r.x)*canvas.width/r.width-3, (y-r.y)*canvas.height/r.height-3, 7, 7).data
+                  for (let i=0; i<data.length; i+=4)
+                    if (data[i]>235 && data[i+1]>175 && data[i+2]<45) return true
+                  return false
+                }''',
+                point,
+            )
+            self.assertTrue(yellow, f"未找到 {degrees}° 的选框")
+
+        revision = self.state()["revision"]
+        self.assertEqual(absolute.input_value(), "50")
+        outline(50)
+        absolute.fill("15")
+        p.wait_for_function("() => !!SubStudio.state().transformOverlaps")
+        self.assertEqual(relative.input_value(), "-35")
+        self.assertEqual(angle(), 50)
+        self.assertEqual(self.state()["revision"], revision)
+        outline(15)
+        with self.edit():
+            absolute.press("Enter")
+        self.assertEqual(angle(), 15)
+        with self.edit():
+            p.keyboard.press("Control+z")
+        self.assertEqual(angle(), 50)
+        relative.fill("15")
+        p.wait_for_function("() => !!SubStudio.state().transformOverlaps")
+        self.assertEqual(absolute.input_value(), "65")
+        outline(65)
+        with self.edit():
+            relative.press("Enter")
+        self.assertEqual(angle(), 65)
+        revision = self.state()["revision"]
+        relative.fill("-70")
+        p.wait_for_function("() => !!SubStudio.state().transformOverlaps")
+        self.assertEqual(absolute.input_value(), "355")
+        relative.press("Escape")
+        self.assertNotIn("transformOverlaps", self.state())
+        self.assertEqual(self.state()["revision"], revision)
+        self.assertEqual(absolute.input_value(), "65")
+        outline(65)
+        relative.fill("")
+        relative.press_sequentially("-10")
+        self.assertEqual(absolute.input_value(), "55")
+        relative.blur()
+        self.assertEqual(self.state()["revision"], revision)
+        self.assertEqual(absolute.input_value(), "65")
+        with self.edit():
+            p.keyboard.press("Control+z")
+        self.assertEqual(angle(), 50)
+        with self.edit():
+            p.keyboard.press("Control+y")
+        self.assertEqual(angle(), 65)
+
+    def test_flipped_wall_rotation_handles_and_local_resize(self):
+        p = self.page
+        self.call("new", kind="Player", name="翻转墙体", discard=True)
+        (wall,) = self.add_entities(
+            dict(op="add", kind="Structure", identifier="bwbc", rect=[-120, 40, 240, 80],
+                 attrs=dict(Rotation=5, flippedx=True))
+        )
+        self.call("focus", ids=[wall], mode="design", rect=[-300, 220, 600, 440])
+        absolute = p.get_by_label("绝对旋转角度", exact=True)
+        relative = p.get_by_label("相对旋转角度", exact=True)
+        self.assertEqual(absolute.input_value(), "355")
+        cx, cy = self.screen([0, 0])
+
+        def drag(mode, start, target):
+            p.get_by_role("button", name=mode, exact=True).click()
+            x, y = self.control("transform")
+            self.assertAlmostEqual(math.degrees(math.atan2(y - cy, x - cx)), start, delta=0.2)
+            radius = math.hypot(x - cx, y - cy)
+            a = math.radians(target)
+            p.mouse.move(x, y)
+            p.mouse.down()
+            p.mouse.move(cx + radius * math.cos(a), cy + radius * math.sin(a), steps=4)
+            p.wait_for_function("() => !!SubStudio.state().transformOverlaps")
+
+        revision = self.state()["revision"]
+        drag("绝对旋转", -5, 10)
+        self.assertEqual((absolute.input_value(), relative.input_value()), ("10", "15"))
+        p.keyboard.press("Escape")
+        p.mouse.up()
+        self.assertEqual(self.state()["revision"], revision)
+        self.assertEqual(absolute.input_value(), "355")
+        drag("相对旋转", 0, 15)
+        self.assertEqual(absolute.input_value(), "10")
+        with self.edit():
+            p.mouse.up()
+        self.assertEqual(float(self.inspect(wall)["attrs"]["Rotation"]), -10)
+        drag("绝对旋转", 10, 90)
+        with self.edit():
+            p.mouse.up()
+        self.assertEqual(float(self.inspect(wall)["attrs"]["Rotation"]), -90)
+        p.keyboard.press("t")
+        p.evaluate("SubStudio.ready()")
+        with self.edit():
+            self.drag([0, -120], [0, -152], "Alt")
+        x, y, w, h = self.inspect(wall)["rect"]
+        self.assertEqual((w, h), (272, 80))
+        self.assertEqual((x + w / 2, y - h / 2), (0, -16))
+
     def test_combined_selection_transform_keeps_group_and_undo(self):
         p = self.page
         self.call("new", kind="Shuttle", name="组合变换", discard=True)
@@ -251,8 +408,11 @@ class EditorTests(unittest.TestCase):
         centers = [(x + w / 2, y - h / 2) for x, y, w, h in (obj["rect"] for obj in original)]
         cx, cy = self.screen([sum(axis) / 2 for axis in zip(*centers)])
         p.locator('[data-action="transform-rotation"]').click()
+        self.assertEqual(p.locator("[data-rotation]").count(), 0)
         p.keyboard.press("Shift+t")
         x, y = self.control("transform")
+        handle = next(h for h in self.state()["controls"] if h["key"] == "transform")
+        self.assertIn("相对旋转", handle["title"])
         self.assertGreater(x, cx)
         before = self.state()["revision"]
         p.mouse.move(x, y)
@@ -313,6 +473,92 @@ class EditorTests(unittest.TestCase):
         modal.locator(".dialog-actions [data-action=close]").click()
         self.assertEqual(self.call("mods")["enabled"], state["enabled"])
         self.assertEqual(self.state()["revision"], state["revision"])
+
+    def test_canvas_focus_restores_layout_camera_and_device(self):
+        p = self.page
+        self.call("focus", ids=[240], mode="design", rect=[-980, 130, 520, 440])
+        panels = p.locator('[data-action="panels"]')
+        inspect = p.locator('[data-action="inspect-panel"]')
+        p.locator("[data-left=layers]").click()
+        p.locator("[data-right=history]").click()
+        for left, right in ((True, True), (False, True), (False, False), (True, False)):
+            for side, show in (("left", left), ("right", right)):
+                if p.locator("#" + side).is_visible() != show:
+                    p.locator(f"[data-action={side}]").click()
+            p.evaluate("SubStudio.ready()")
+            before = self.state()
+            self.board.focus()
+            p.keyboard.press("Tab")
+            inspect.wait_for()
+            self.assertFalse(p.locator("header, footer, .bar, #left, #right").evaluate_all(
+                "els => els.some(el => el.getClientRects().length)"
+            ))
+            self.assertGreater(self.board.bounding_box()["height"], before["viewport"]["h"])
+            inspect.click()
+            self.assertTrue(p.locator("#right .inspected").is_visible())
+            inspect.click()
+            p.keyboard.press("Escape")
+            self.assertFalse(self.state()["selected"])
+            p.mouse.move(500, 400)
+            p.mouse.wheel(0, -240)
+            p.wait_for_function("z => SubStudio.state().zoom !== z", arg=before["zoom"])
+            panels.click()
+            self.assertEqual(p.locator("#left").is_visible(), left)
+            self.assertEqual(p.locator("#right").is_visible(), right)
+            self.assertEqual(p.locator("[data-left].active").get_attribute("data-left"), "layers")
+            self.assertEqual(p.locator("[data-right].active").get_attribute("data-right"), "history")
+            self.wait_state(selected=[240], rect=before["rect"], zoom=before["zoom"])
+            self.assertTrue(self.board.evaluate("el => document.activeElement === el"))
+        self.call("focus", ids=[240], mode="design", openDevices=True)
+        device = p.locator("#device")
+        device.wait_for()
+        panels.click()
+        self.assertFalse(device.is_visible())
+        p.keyboard.press("Tab")
+        device.wait_for()
+        self.assertEqual(device.get_attribute("data-entity"), "240")
+
+    def test_canvas_focus_responsive_keyboard_and_restart(self):
+        p = self.page
+        panels = p.locator('[data-action="panels"]')
+        search = p.locator("#part-search")
+        search.press("Tab")
+        self.assertEqual(panels.get_attribute("aria-pressed"), "false")
+        panels.click()
+        p.set_viewport_size(dict(width=850, height=600))
+        p.locator('[data-action="inspect-panel"]').click()
+        self.assertTrue(p.locator("#right").is_visible())
+        p.keyboard.press("Control+s")
+        p.locator("#save-name").press("Tab")
+        self.assertTrue(p.locator("#modal").is_visible())
+        self.assertEqual(panels.get_attribute("aria-pressed"), "true")
+        p.keyboard.press("Escape")
+        panels.click()
+        self.assertTrue(p.locator("#left").is_visible())
+        self.assertFalse(p.locator("#right").is_visible())
+        panels.click()
+        p.set_viewport_size(dict(width=1440, height=900))
+        p.keyboard.press("Tab")
+        self.assertTrue(p.locator("#left").is_visible())
+        self.assertFalse(p.locator("#right").is_visible())
+        panels.click()
+        p.set_viewport_size(dict(width=630, height=600))
+        p.locator('[data-action="inspect-panel"]').click()
+        panels.click()
+        self.assertFalse(p.locator("#left").is_visible())
+        self.assertFalse(p.locator("#right").is_visible())
+        panels.click()
+        p.emulate_media(reduced_motion="reduce")
+        p.reload()
+        self.wait_for_workspace(p)
+        self.assertEqual(panels.get_attribute("aria-pressed"), "false")
+        self.assertTrue(p.locator("#right").is_visible())
+        panels.click()
+        self.call("close", discard=True)
+        p.keyboard.press("Tab")
+        self.assertTrue(p.locator("#start-screen").is_visible())
+        self.assertFalse(panels.is_visible())
+        self.assertEqual(panels.get_attribute("aria-pressed"), "false")
 
     def test_empty_workspace_shortcuts_library_and_discard(self):
         p = self.page
@@ -436,6 +682,87 @@ class EditorTests(unittest.TestCase):
             self.assertFalse(campaigns.pending)
         self.call("library", refresh=True, limit=1)
 
+    def hold_light_texture(self):
+        self.call("new", kind="Player", name="灯光准备", discard=True)
+        lamp, wall = self.add_entities(
+            {"op": "add", "identifier": "lamp", "x": -16, "y": 24, "as": "lamp"},
+            dict(
+                op="set", id="lamp", component="LightComponent",
+                attrs=dict(IsOn=True, Range=460, LightColor="255,0,0,255", Voltage=0, CastShadows=True),
+            ),
+            dict(op="add", kind="Structure", identifier="shella0deg", rect=[-200, -48, 400, 96]),
+        )
+        self.call("focus", ids=[], mode="clean", rect=[-300, 240, 600, 480], lighting=False)
+        p = self.page
+        p.evaluate("SubStudio.ready()")
+        key = p.evaluate("async () => (await (await fetch('/api/catalog')).json()).prefabs.lamp.lights[0].texture.texture")
+        url = self.url + "texture/" + key
+        held = []
+        p.route(url, held.append, times=1)
+        with p.expect_request(url):
+            p.locator('[data-action="lighting"]').click()
+        p.locator("#light-status").wait_for()
+        self.assertTrue(self.state()["layers"]["lighting"])
+        return held[0], wall
+
+    def test_light_preparation_cancel_and_wall_change(self):
+        p = self.page
+        route, wall = self.hold_light_texture()
+        revision = self.state()["revision"]
+        self.board.focus()
+        p.keyboard.press("i")
+        self.assertTrue(p.locator("#light-status").is_hidden())
+        self.assertFalse(self.state()["layers"]["lighting"])
+        self.assertEqual(self.state()["revision"], revision)
+        p.keyboard.press("i")
+        p.locator("#light-status").wait_for()
+        self.add_entities(dict(op="move", ids=[wall], dx=500, dy=0))
+        route.continue_()
+        p.locator("#light-status").wait_for(state="hidden")
+
+        def red_behind_wall():
+            p.evaluate("SubStudio.ready()")
+            return self.board.evaluate(
+                '''(canvas, [x,y]) => {
+                    const r = canvas.getBoundingClientRect()
+                    return canvas.getContext('2d').getImageData(
+                      (x-r.x)*canvas.width/r.width, (y-r.y)*canvas.height/r.height, 1, 1).data[0]
+                }''',
+                self.screen([0, -175]),
+            )
+
+        self.assertGreater(red_behind_wall(), 12)
+        self.call("undo")
+        self.assertLess(red_behind_wall(), 4)
+        p.keyboard.press("i")
+        p.keyboard.press("i")
+        self.assertLess(red_behind_wall(), 4)
+        self.assertTrue(p.locator("#light-status").is_hidden())
+
+    def test_light_preparation_does_not_cross_documents(self):
+        route, _ = self.hold_light_texture()
+        new = self.call("new", kind="Player", name="无灯光", discard=True)
+        route.continue_()
+        self.page.evaluate("SubStudio.ready()")
+        self.assertTrue(self.page.locator("#light-status").is_hidden())
+        self.assertFalse(self.state()["layers"]["lighting"])
+        self.assertEqual(self.state()["revision"], new["revision"])
+
+    def test_light_texture_failure_leaves_editable_unlit_scene(self):
+        p = self.page
+        route, wall = self.hold_light_texture()
+        revision = self.state()["revision"]
+        route.abort()
+        p.locator("#toast.error", has_text="灯光预览失败").wait_for()
+        self.assertFalse(self.state()["layers"]["lighting"])
+        self.assertTrue(p.locator("#light-status").is_hidden())
+        self.assertEqual(self.state()["revision"], revision)
+        self.add_entities(dict(op="move", ids=[wall], dx=10, dy=0))
+        self.assertEqual(self.inspect(wall)["rect"][0], -190)
+        p.locator('[data-action="lighting"]').click()
+        p.locator("#light-status").wait_for(state="hidden")
+        self.assertTrue(self.state()["layers"]["lighting"])
+
     def test_light_preview_edit_and_undo(self):
         p = self.page
         self.call("focus", ids=[204], mode="design")
@@ -473,6 +800,136 @@ class EditorTests(unittest.TestCase):
         with self.edit():
             p.locator("[data-light-level]").click()
         self.assertGreater(int(self.inspect(205)["attrs"]["AmbientLight"].split(",")[-1]), 100)
+
+    def test_random_decorations_and_planter_contents(self):
+        p = self.page
+        self.call("new", name="随机装饰", kind="Player", discard=True)
+        keys = ["diamond", "chalcopyrite", "elastinplant", "op_gardenplanter2"]
+        warning = "随机装饰"
+        for key in keys:
+            p.locator("#part-search").fill(key)
+            part = p.locator(f'[data-prefab="{key}"]')
+            part.hover()
+            self.assertIn(warning, p.locator("#tip").inner_text())
+        ids = self.add_entities(
+            *(dict(op="add", identifier=key, x=x, y=300 - i * 200)
+              for i, key in enumerate(keys) for x in (-100, 100))
+        )
+        planter, seed = self.add_entities(
+            dict(op="add", identifier="smallplanter", x=600, y=50),
+            dict(op="add", identifier="saltvineseed", x=700, y=50),
+        )
+        self.add_entities(dict(op="contain", id=seed, container=planter, slot=0))
+        self.assertEqual(self.inspect(ids[-1])["containers"], [])
+
+        def artwork():
+            self.call("focus", ids=[], mode="clean", rect=[-400, 400, 800, 800])
+            p.mouse.move(0, 0)
+            p.evaluate("SubStudio.ready()")
+            return self.board.evaluate("canvas => canvas.toDataURL()")
+
+        before = artwork()
+        x, y = self.screen([0, 0])
+        p.mouse.move(x, y)
+        p.mouse.down(button="middle")
+        p.mouse.move(x + 80, y - 40, steps=3)
+        p.mouse.up(button="middle")
+        zoom = self.state()["zoom"]
+        p.mouse.wheel(0, -240)
+        p.wait_for_function("z => SubStudio.state().zoom > z", arg=zoom)
+        self.add_entities(dict(op="move", ids=[planter], dx=50, dy=0))
+        self.assertTrue(before == artwork(), "移动视图或无关对象改变了装饰")
+        self.call("save")
+        entry = next(v for v in self.call("library", source="project")["items"] if v["name"] == "随机装饰")
+        self.call("open", key=entry["key"], discard=True)
+        self.assertEqual(self.inspect(planter)["containers"][0]["slots"][0], [seed])
+        self.assertTrue(before == artwork(), "重新打开相同蓝图后预览发生变化")
+        shot = p.evaluate("SubStudio.snapshot({mode:'clean', width:400, height:800, rect:[-170,400,400,800]})")
+        self.assertFalse(shot["failed"])
+        with Image.open(BytesIO(base64.b64decode(shot["png"]))) as image:
+            for i, key in enumerate(keys):
+                y = i * 200
+                left = image.crop((0, y, 200, y + 200))
+                right = image.crop((200, y, 400, y + 200))
+                self.assertNotEqual(left, right, key)
+        (cabinet,) = self.add_entities(dict(op="add", identifier="mediumwindowedsteelcabinet", x=500, y=50))
+        self.add_entities(dict(op="contain", id=ids[0], container=cabinet, slot=0))
+        self.add_entities(dict(op="contain", id=ids[0], container=None))
+        self.assertNotIn("parent", self.inspect(ids[0]))
+
+    def test_display_scroll_clipping_wrap_and_idle(self):
+        p = self.page
+        self.call("new", kind="Player", name="滚动", discard=True)
+        text = "潜艇电力 ABCDEFGHIJKLMNOP 末尾"
+        display, = self.add_entities(
+            {"op": "add", "identifier": "textdisplay", "x": 0, "y": 0, "as": "lcd"},
+            dict(op="set", id="lcd", component="ItemLabel", attrs=dict(Text=text, ScrollSpeed=80)),
+        )
+        self.call("focus", ids=[display], mode="design", rect=[-40, 50, 150, 100])
+        field = p.locator('[data-component="ItemLabel"][data-field="Text"]')
+        field.wait_for(state="attached")
+        self.assertEqual(field.input_value(), text)
+        self.call("focus", ids=[], mode="clean", rect=[-40, 50, 150, 100])
+        p.evaluate("SubStudio.ready()")
+        p.evaluate("""async () => {
+            const {View} = await import('./view.js')
+            const draw = View.prototype.draw
+            window.framesDrawn = 0
+            View.prototype.draw = function(...args) {
+              window.framesDrawn++
+              return draw.apply(this, args)
+            }
+        }""")
+        first = self.board.evaluate("c => c.toDataURL()")
+        p.wait_for_function("() => framesDrawn >= 4")
+        self.assertNotEqual(first, self.board.evaluate("c => c.toDataURL()"))
+        p.emulate_media(reduced_motion="reduce")
+
+        def idle():
+            p.evaluate("SubStudio.ready()")
+            p.wait_for_timeout(150)
+            count = p.evaluate("framesDrawn")
+            p.wait_for_timeout(200)
+            self.assertEqual(p.evaluate("framesDrawn"), count)
+
+        idle()
+        p.emulate_media(reduced_motion="no-preference")
+        p.wait_for_function("n => framesDrawn > n + 2", arg=p.evaluate("framesDrawn"))
+        self.call("focus", ids=[], mode="clean", rect=[300, 300, 100, 100])
+        idle()
+        self.call("focus", ids=[], mode="clean", rect=[-40, 50, 150, 100])
+        for attrs in (dict(Text="好"), dict(Text=""), dict(Text=text, Scrollable=False)):
+            self.add_entities(dict(op="set", id=display, component="ItemLabel", attrs=attrs))
+            idle()
+
+        result = p.evaluate("""async text => {
+            const {Art} = await import('./art.js')
+            const art = new Art()
+            const canvas = document.createElement('canvas')
+            const g = canvas.getContext('2d')
+            const part = {label:{scrollable:'true', scrollspeed:80, padding:'10,2,10,2'},
+              left:0, top:0, width:76, height:24, scale:1, text, tint:[255,255,255,255]}
+            const paint = t => {
+              g.clearRect(0,0,300,150)
+              art.drawPart(g, part, 1, t)
+              return canvas.toDataURL()
+            }
+            const start = paint(0)
+            g.font = '12px "Segoe UI", "Microsoft YaHei UI", sans-serif'
+            const length = g.measureText(text).width, space = g.measureText(' ').width
+            const end = paint((length-50)/80)
+            const outside = g.getImageData(66,0,100,24).data.some(Boolean) ||
+                            g.getImageData(0,0,10,24).data.some(Boolean)
+            const blank = paint(length/80)
+            g.clearRect(0,0,300,150)
+            const empty = canvas.toDataURL()
+            return [start !== end, end !== empty, !outside, blank === empty,
+              start === paint((length+Math.ceil(56/space)*space)/80)]
+        }""", text)
+        self.assertEqual(result, [True] * 5)
+        opts = dict(mode="clean", width=480, height=320, rect=[-40, 50, 150, 100])
+        self.add_entities(dict(op="set", id=display, component="ItemLabel", attrs=dict(Scrollable=True)))
+        self.assertEqual(self.call("snapshot", **opts)["png"], self.call("snapshot", **opts)["png"])
 
     def test_export_png_from_preview(self):
         page = self.page
@@ -542,6 +999,126 @@ class EditorTests(unittest.TestCase):
         self.assertEqual(alpha.getpixel((435, 160)), 0)
         self.assertEqual(alpha.tobytes(), paint(transparent=True, lighting=False).getchannel("A").tobytes())
 
+    def marquee(self, start, end, expected, *modifiers):
+        p = self.page
+        before = self.state()
+        for key in modifiers:
+            p.keyboard.down(key)
+        p.mouse.move(*self.screen(start))
+        p.mouse.down()
+        p.mouse.move(*self.screen(end), steps=3)
+        p.locator("#box-count").wait_for()
+        p.evaluate("SubStudio.ready()")
+        preview = self.state()
+        self.assertEqual(preview["selected"], before["selected"])
+        ids = preview["marquee"]["ids"]
+        self.assertCountEqual(ids, expected)
+        self.assertIn(f"{len(ids)} 个", p.locator("#box-count").inner_text())
+        p.mouse.up()
+        for key in reversed(modifiers):
+            p.keyboard.up(key)
+        after = self.state()
+        self.assertEqual(after["selected"], ids)
+        self.assertEqual(after["revision"], before["revision"])
+        self.assertNotIn("marquee", after)
+        self.assertTrue(p.locator("#box-count").is_hidden())
+
+    def test_marquee_rendered_stack_and_crossing(self):
+        self.call("new", name="框选", kind="Player", discard=True)
+        *stack, cabinet, wrench = self.add_entities(
+            *(
+                dict(
+                    op="add", identifier="junctionbox", x=-140, y=80,
+                    attrs=dict(Rotation=90, SpriteDepth=i / 40),
+                )
+                for i in range(1, 33)
+            ),
+            dict(op="add", identifier="mediumwindowedsteelcabinet", x=80, y=100),
+            dict(op="add", identifier="wrench", x=90, y=80),
+        )
+        self.add_entities(dict(op="contain", id=wrench, container=cabinet, slot=0))
+        self.call("focus", ids=[], mode="design", rect=[-260, 200, 560, 400])
+        p = self.page
+        p.evaluate("SubStudio.ready()")
+        self.marquee([-64, 5], [-160, 67], stack, "Control")
+        self.marquee([-160, 67], [-64, 5], stack, "Control", "Shift")
+        self.marquee([70, 110], [180, -100], [*stack, cabinet], "Shift")
+        self.marquee([-159, 44], [-149, 28], [], "Control")
+        self.marquee([-159, 44], [-149, 28], stack, "Control", "Alt")
+        self.marquee([-121, 78], [-100, 70], [], "Control", "Alt")
+        toggle = p.get_by_role("button", name="交叉框选", exact=True)
+        toggle.click()
+        self.assertEqual(toggle.get_attribute("aria-pressed"), "true")
+        self.marquee([80, 100], [82, 97], [])
+        self.marquee([98, 82], [114, 72], [cabinet], "Control")
+        p.keyboard.down("Alt")
+        p.mouse.click(*self.screen([-112, 36]))
+        first = self.state()["selected"]
+        p.mouse.click(*self.screen([-112, 36]))
+        p.keyboard.up("Alt")
+        self.assertIn(first[0], stack)
+        self.assertIn(self.state()["selected"][0], stack)
+        self.assertNotEqual(self.state()["selected"], first)
+
+    def test_marquee_rotated_corner_and_flipped_alpha(self):
+        self.call("new", name="轮廓", kind="Player", discard=True)
+        box, cabinet = self.add_entities(
+            dict(op="add", identifier="junctionbox", x=-140, y=80, attrs=dict(Rotation=45)),
+            dict(
+                op="add", identifier="mediumwindowedsteelcabinet", x=10, y=200,
+                attrs=dict(Scale=1, flippedx=True),
+            ),
+        )
+        self.call("focus", ids=[], mode="design", rect=[-230, 240, 480, 480])
+        self.page.evaluate("SubStudio.ready()")
+        self.marquee([-158, 83], [-149, 74], [], "Control", "Alt")
+        self.marquee([-142, 17], [-134, 10], [box], "Control", "Alt")
+        x, y, w, h = self.inspect(cabinet)["rect"]
+        left, top = x + w / 2 - 84, y - h / 2 + 188.5
+        self.marquee([left + 9, top - 21], [left + 13, top - 28], [], "Control", "Alt")
+        self.marquee([left + 155, top - 21], [left + 159, top - 28], [cabinet], "Control", "Alt")
+
+    def test_marquee_modifiers_and_cancel(self):
+        p = self.page
+        a, b, wire = self.add_wired_devices()
+        self.call("focus", ids=[b], mode="wires", rect=[-300, 1250, 600, 500])
+        revision = self.state()["revision"]
+        for cancel in ("Escape", "pointercancel", "release", "new"):
+            p.keyboard.down("Control")
+            p.mouse.move(*self.screen([-120, 960]))
+            p.mouse.down()
+            p.mouse.move(*self.screen([-60, 920]))
+            badge = p.locator("#box-count")
+            badge.wait_for()
+            self.assertIn("包含 · 0 个", badge.inner_text())
+            p.keyboard.down("Alt")
+            badge.filter(has_text="交叉 · 1 个").wait_for()
+            self.assertEqual(self.state()["marquee"]["ids"], [wire])
+            p.keyboard.down("Shift")
+            badge.filter(has_text="交叉 · 2 个").wait_for()
+            self.assertCountEqual(self.state()["marquee"]["ids"], [b, wire])
+            if cancel == "Escape":
+                p.keyboard.press("Escape")
+            elif cancel == "pointercancel":
+                self.board.dispatch_event("pointercancel")
+            elif cancel == "release":
+                p.keyboard.up("Shift")
+            else:
+                revision = self.call("new", kind="Player", name="新蓝图", discard=True)["revision"]
+            p.mouse.up()
+            for key in ("Shift", "Alt", "Control"):
+                p.keyboard.up(key)
+            self.assertTrue(badge.is_hidden())
+            self.assertNotIn("marquee", self.state())
+            self.assertEqual(self.state()["revision"], revision)
+            if cancel == "release":
+                self.assertEqual(self.state()["selected"], [wire])
+                self.marquee([-115, 995], [-235, 1150], [a], "Control")
+                self.marquee([135, 930], [-170, 1070], [wire], "Control")
+                self.call("focus", ids=[b], mode="wires", rect=[-300, 1250, 600, 500])
+            else:
+                self.assertEqual(self.state()["selected"], [] if cancel == "new" else [b])
+
     def test_box_selection_and_locked_layers(self):
         p = self.page
         a, b, hull = self.add_entities(
@@ -558,8 +1135,7 @@ class EditorTests(unittest.TestCase):
         self.assertEqual(self.state()["selected"], [b])
         p.locator('[data-lock="@Hidden"]').click()
         self.assertEqual(self.state()["selected"], [])
-        self.drag([-200, 1140], [210, 890])
-        self.assertEqual(self.state()["selected"], [])
+        self.marquee([-200, 1140], [210, 890], [])
         self.board.focus()
         p.keyboard.press("Control+a")
         self.assertFalse({a, b, hull}.intersection(self.state()["selected"]))
@@ -567,10 +1143,10 @@ class EditorTests(unittest.TestCase):
         self.drag([-200, 1140], [210, 890])
         self.assertEqual(self.state()["selected"], [hull])
         p.locator('[data-lock="Test"]').click()
-        self.drag([-175, 1100], [20, 920], "Control")
-        self.assertEqual(self.state()["selected"], [a])
+        self.marquee([-175, 1100], [20, 920], [a], "Control")
         p.locator('[data-eye="@Item"]').click()
         self.assertEqual(self.state()["selected"], [])
+        self.marquee([-175, 1100], [20, 920], [], "Control")
         self.assertEqual(self.state()["revision"], revision)
 
     def test_rapid_nudges_and_history(self):
@@ -792,6 +1368,31 @@ class EditorTests(unittest.TestCase):
             self.assertEqual(el.input_value(), text)
         self.assertTrue(p.locator('[data-component="Terminal"][data-field="welcomemessage0"]').is_checked())
 
+    def test_save_download_and_publish_destinations(self):
+        p = self.page
+        self.call("new", kind="Player", name="导出位置", discard=True)
+        p.locator('[data-action="save"]').click()
+        self.assertIn("Projects", p.locator(".save-target").inner_text())
+        p.locator("#confirm").click()
+        notice = p.locator("#toast")
+        p.locator("#publish-saved").wait_for()
+        project = self.editor.studio.library.projects / "导出位置.sub"
+        self.assertTrue(project.is_file())
+        self.assertIn(str(project), notice.inner_text())
+        self.assertIn("项目已保存", notice.inner_text())
+        p.locator("#publish-saved").click()
+        self.assertIn("LocalMods", p.locator(".save-target").first.inner_text())
+        self.assertIn(str(project), p.locator("#modal").inner_text())
+        p.keyboard.press("Escape")
+        p.locator('[data-action="export"]').click()
+        p.locator('[data-menu="download"]').click()
+        self.assertIn("浏览器下载", p.locator(".save-target").inner_text())
+        with p.expect_download() as event:
+            p.locator("#confirm").click()
+        self.assertEqual(decode(event.value.path().read_bytes()).get("name"), "导出位置")
+        self.assertIn("已生成", notice.inner_text())
+        self.assertNotIn("已保存", notice.inner_text())
+
     def test_ship_sale_dialog_and_quick_save(self):
         p = self.page
         p.locator('[data-action="save"]').click()
@@ -831,6 +1432,51 @@ class EditorTests(unittest.TestCase):
         self.assertEqual(settings["category"], "medical")
         self.assertEqual(settings["timeStepsToBuild"], 3)
         self.assertEqual(settings["materials"], [dict(item="steel", amount=4)])
+
+    def test_invalid_properties_restore_without_losing_dialog_edits(self):
+        p = self.page
+        original = self.state()["revision"]
+        p.locator("#doc-title").click()
+        description = p.locator('[data-meta="description"]')
+        description.fill("保留这次修改")
+        p.locator("#modal details summary").click()
+        cargo = p.locator('[data-meta="cargocapacity" i]')
+        previous = cargo.input_value()
+        for submit in ("blur", "Enter", "click"):
+            cargo.fill("104; ; ; ;")
+            if submit == "blur":
+                cargo.blur()
+            elif submit == "Enter":
+                cargo.press("Enter")
+            else:
+                p.locator("#confirm").click()
+            self.assertIn("货物容量", p.locator(".dialog-error").inner_text())
+            self.assertEqual(cargo.input_value(), previous)
+            self.assertEqual(description.input_value(), "保留这次修改")
+            self.assertEqual(self.state()["revision"], original)
+        with self.edit():
+            cargo.fill("104")
+            cargo.press("Enter")
+        p.locator("#modal").wait_for(state="hidden")
+        meta = self.call("scene")["meta"]
+        self.assertEqual((meta["cargocapacity"], meta["description"]), ("104", "保留这次修改"))
+        for target, submit in ((240, "blur"), (1, "Enter")):
+            self.call("focus", ids=[target], mode="design")
+            tint = p.locator('[data-field="SpriteColor" i]')
+            previous = tint.input_value()
+            tint.fill("255,255,; ;255,255")
+            if submit == "blur":
+                tint.blur()
+            else:
+                tint.press("Enter")
+            p.wait_for_function("v => document.querySelector('[data-field=SpriteColor i]')?.value === v", arg=previous)
+            self.assertIn("贴图颜色", p.locator("#toast.error").inner_text())
+            self.assertTrue(tint.locator("../input[@data-tint]").is_visible())
+            with self.edit():
+                tint.fill("0,64,255,128")
+                tint.press("Enter")
+            self.assertEqual(self.inspect(target)["attrs"]["SpriteColor"], "0,64,255,128")
+        self.assertEqual(self.state()["revision"], original + 3)
 
     def test_numeric_edit_survives_tab_and_save_shortcut(self):
         p = self.page
@@ -1243,8 +1889,7 @@ class EditorTests(unittest.TestCase):
         p = self.page
         self.board.focus()
         p.keyboard.press("c")
-        self.drag([-246, 1150], [260, 865], "Control")
-        self.assertCountEqual(self.state()["selected"], [a, b])
+        self.marquee([-246, 1150], [260, 865], [a, b], "Control")
         p.mouse.move(*self.screen([128, 800]))
         with self.edit():
             p.keyboard.press("Control+c")
