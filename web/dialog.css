@@ -615,15 +615,38 @@ dialog.wide {
 }
 .module-preview .lib-stage {
   flex: 1;
+  cursor: zoom-in;
+  padding: 0;
+  width: 100%;
+  height: auto;
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr);
+  border: 0;
+}
+.module-preview .lib-stage:hover {
+  background-color: #10191e;
 }
 .module-preview img {
   width: 100%;
   height: 100%;
   padding: 0;
   object-fit: contain;
+}
+.module-library.module-expanded {
+  width: min(94vw, 1240px);
+}
+.module-expanded .module-layout {
+  display: flex;
+  height: clamp(300px, 68dvh, 800px);
+}
+.module-expanded .module-list {
+  display: none;
+}
+.module-expanded .module-preview {
+  flex: 1;
+  min-width: 0;
+}
+.module-expanded .lib-stage {
+  cursor: zoom-out;
 }
 .module-preview .row {
   justify-content: space-between;
@@ -837,6 +860,23 @@ dialog.wide {
 .shot-toggles label:has(input:disabled) {
   color: var(--muted);
   cursor: default;
+}
+.replace-files {
+  padding: 0;
+  margin: 0;
+  border-bottom: var(--line);
+}
+.replace-files li {
+  display: flex;
+  align-items: baseline;
+  padding: 7px 0;
+  gap: 18px;
+  border-top: var(--line);
+  overflow-wrap: anywhere;
+}
+.replace-files strong {
+  color: var(--accent);
+  flex: none;
 }
 .save-target {
   display: flex;

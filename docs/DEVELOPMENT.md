@@ -9,11 +9,14 @@ uv run python server.py
 
 打开 [本地编辑器](http://127.0.0.1:18470/)。默认读取 Steam 安装的《潜渊症》。游戏装在其他位置时，把 `BAROTRAUMA_DIR` 设为包含 `Barotrauma.exe` 的目录。
 
-测试时用独立端口和临时项目目录。在第二个终端把 `SUBSTUDIO_PORT` 设为相同端口，即可用 `Agent.cmd` 连接。
+测试时用独立端口和临时项目目录。桌面程序、编辑服务和 `Agent.cmd` 默认连接 18470 端口，用 `SUBSTUDIO_PORT` 可指定其他端口。
 
 ```powershell
-uv run python server.py --port 18471 --projects "$env:TEMP\SubStudio-Projects"
+$env:SUBSTUDIO_PORT = "18471"
+uv run python server.py --projects "$env:TEMP\SubStudio-Projects"
 ```
+
+在第二个终端连接同一服务。
 
 ```powershell
 $env:SUBSTUDIO_PORT = "18471"

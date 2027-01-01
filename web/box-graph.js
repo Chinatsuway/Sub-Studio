@@ -282,7 +282,7 @@ export class BoxGraph {
   }
 }
 
-export async function circuitSnapshot(scene, catalog, options, art) {
+export async function circuitSnapshot(scene, catalog, options, art, annotate = true) {
   const [key] = options.ids || []
   const id = scene.result?.aliases?.[key] ?? Number(key)
   const byId = Object.fromEntries(scene.entities.map((e) => [e.id, e]))
@@ -291,7 +291,7 @@ export async function circuitSnapshot(scene, catalog, options, art) {
   const canvas = document.createElement('canvas')
   const width = canvas.width = clamp(+options.width || 1600, 128, 6000)
   const height = canvas.height = clamp(+options.height || 900, 128, 4000)
-  const graph = new BoxGraph(canvas, item, byId, catalog, art, true)
+  const graph = new BoxGraph(canvas, item, byId, catalog, art, annotate)
   const view = { width, height, ...graph.fit(width, height, options.rect) }
   graph.paint(view)
   const failed = new Set()

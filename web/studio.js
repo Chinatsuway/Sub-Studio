@@ -415,6 +415,7 @@ function cancel() {
   else select([])
 }
 const panelLimit = () => innerWidth <= 740 ? 0 : innerWidth <= 960 ? 1 : 2
+const hideInspector = () => localStorage.getItem('substudio.hideInspector') === '1'
 let focusLayout, layoutLimit
 function toggleFocus(reset = false) {
   const studio = $('#studio')
@@ -542,6 +543,8 @@ async function refresh(force = false, opts = {}) {
     clearArt()
   }
   if (reset && focusLayout) toggleFocus(true)
+  if (s.document !== current?.document && panelLimit() === 2)
+    $('#studio').classList.toggle('no-right', hideInspector())
   app.scene = s
   $('#studio').classList.toggle('empty-workspace', !s.hasDocument)
   $('#start-screen').hidden = s.hasDocument
@@ -904,8 +907,11 @@ async function action(a, el) {
     view.dirty = true
   }
   if (a === 'left' || a === 'right') {
-    if ($('#studio').classList.contains('no-' + a)) expand(a)
-    else $('#studio').classList.add('no-' + a)
+    const panels = $('#studio').classList
+    if (panels.contains('no-' + a)) expand(a)
+    else panels.add('no-' + a)
+    if (a === 'right' && panelLimit() === 2 && !focusLayout)
+      localStorage.setItem('substudio.hideInspector', panels.contains('no-right') ? '1' : '0')
   }
   if (a === 'panels') toggleFocus()
   if (a === 'inspect-panel') {
@@ -1145,7 +1151,7 @@ function events() {
       if (limit < 2 && !studio.classList.contains('no-right')) studio.classList.add('no-left')
       return
     }
-    studio.classList.toggle('no-right', limit < 2)
+    studio.classList.toggle('no-right', limit < 2 || hideInspector())
     studio.classList.toggle('no-left', !limit)
   }
   compact()

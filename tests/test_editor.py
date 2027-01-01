@@ -518,6 +518,19 @@ class EditorTests(unittest.TestCase):
         device.wait_for()
         self.assertEqual(device.get_attribute("data-entity"), "240")
 
+    def test_collapsed_inspector_follows_manual_choice(self):
+        p = self.page
+        panel = p.locator("#right")
+        p.locator('[data-action="right"]').click()
+        self.assertFalse(panel.is_visible())
+        self.call("focus", ids=[240], mode="design")
+        self.assertTrue(panel.is_visible())
+        self.call("new", name="换艇", kind="Player", discard=True)
+        self.assertFalse(panel.is_visible())
+        p.locator('[data-action="right"]').click()
+        self.call("new", name="第二艘", kind="Player", discard=True)
+        self.assertTrue(panel.is_visible())
+
     def test_canvas_focus_responsive_keyboard_and_restart(self):
         p = self.page
         panels = p.locator('[data-action="panels"]')
@@ -685,7 +698,7 @@ class EditorTests(unittest.TestCase):
 
     def hold_light_texture(self):
         self.call("new", kind="Player", name="灯光准备", discard=True)
-        lamp, wall = self.add_entities(
+        _, wall = self.add_entities(
             {"op": "add", "identifier": "lamp", "x": -16, "y": 24, "as": "lamp"},
             dict(
                 op="set", id="lamp", component="LightComponent",
@@ -1832,7 +1845,7 @@ class EditorTests(unittest.TestCase):
     def test_module_menu_across_blueprints(self):
         p = self.page
         self.call("new", name="接线选区", kind="Player", discard=True)
-        a, b, wire = self.add_entities(
+        a, b, _ = self.add_entities(
             dict(op="add", identifier="button", x=-120, y=16, **{"as": "switch"}),
             dict(op="add", identifier="relaycomponent", x=64, y=16, **{"as": "relay"}),
             {"op": "connect", "from": ["switch", "signal_out"], "to": ["relay", "toggle"]},
@@ -1853,6 +1866,11 @@ class EditorTests(unittest.TestCase):
         p.mouse.click(*self.screen([128, 64]), button="right")
         p.locator("[data-menu=insert-module]").click()
         p.locator(".module-preview img").wait_for()
+        stage = p.locator(".module-preview .lib-stage")
+        width = stage.bounding_box()["width"]
+        stage.click()
+        self.assertGreater(stage.bounding_box()["width"], width)
+        stage.click()
         with self.edit():
             p.locator("#confirm").click()
         first, last = self.state()["selected"]

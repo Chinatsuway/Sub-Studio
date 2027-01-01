@@ -25,6 +25,7 @@ import {
 import { call, guard } from './client.js'
 import { modes, snapshot } from './view.js'
 import { Art } from './art.js'
+import { circuitSnapshot } from './box-graph.js'
 import { modLoader } from './mods.js'
 import { initSaveFields, saveFields } from './save-options.js'
 
@@ -75,18 +76,22 @@ export async function modules(point) {
       <div class="scroll" role="listbox" aria-label="已保存的组合"></div>
     </div>
     <div class="module-preview">
-      <div class="scan-window lib-stage"></div>
+      <button class="scan-window lib-stage" aria-label="放大预览"></button>
       <div class="row"><strong class="truncate"></strong>
         <button id="remove-module" title="删除组合" aria-label="删除组合">${icon('trash-2', 15)}</button></div>
       <p hidden></p>
     </div>`
   const body = items.length ? `<div class="module-layout">${list}</div>` : empty('组合库为空', 'boxes')
-  dialog('组合库', body + warnings.map((w) => `<p class="notice">${esc(w)}</p>`).join(''), actions, 'module-library')
+  const modal = dialog('组合库', body + warnings.map((w) => `<p class="notice">${esc(w)}</p>`).join(''), actions, 'module-library')
   const submit = $('#confirm')
   submit.disabled = true
   if (!items.length) return
   const rows = $('.module-list .scroll'), preview = $('.module-preview'), search = $('#module-filter')
   const stage = preview.querySelector('.lib-stage')
+  stage.onclick = () => {
+    const enlarged = modal.classList.toggle('module-expanded')
+    stage.setAttribute('aria-label', enlarged ? '缩小预览' : '放大预览')
+  }
   const art = new Art()
   let current
   async function select(row) {
@@ -106,9 +111,16 @@ export async function modules(point) {
     const scene = await call('module_get', { name: next.name, scene: true })
     if (current !== next || !stage.isConnected) return
     if (scene.module.token !== next.token) throw Error('组合已变化，请重新打开组合库。')
-    const kinds = new Set(scene.entities.map((e) => e.kind))
-    const mode = next.wires ? 'wires' : kinds.has('WayPoint') ? 'paths' : kinds.has('Hull') ? 'rooms' : 'design'
-    const shot = await snapshot(scene, app.catalog, { mode, width: 900, height: 540, rulers: false, pad: 0.1 }, art)
+    const box = next.count === 1 && scene.entities.find((e) => e.id === next.selected[0])?.circuit
+    const size = { width: 1440, height: 864 }
+    let shot
+    if (box && (box.wires.length || box.components.length))
+      shot = await circuitSnapshot(scene, app.catalog, { ...size, ids: next.selected }, art, false)
+    else {
+      const kinds = new Set(scene.entities.map((e) => e.kind))
+      const mode = next.wires ? 'wires' : kinds.has('WayPoint') ? 'paths' : kinds.has('Hull') ? 'rooms' : 'design'
+      shot = await snapshot(scene, app.catalog, { ...size, mode, rulers: false, pad: 0.1 }, art)
+    }
     if (current !== next || !stage.isConnected) return
     const image = new Image()
     image.alt = next.name
@@ -637,7 +649,7 @@ export function properties() {
     close()
   })
 }
-async function persist(mode, name, settings = {}, savedPath) {
+async function persist(mode, name, settings = {}) {
   const scene = app.scene,
     params = { ...guard(scene), name, ...settings }
   if (['Player', 'Shuttle'].includes(scene.mainKind)) {
@@ -655,11 +667,14 @@ async function persist(mode, name, settings = {}, savedPath) {
   if (mode === 'publish') params.review = true
   const response = await call(mode === 'pack' ? 'export' : mode, { ...params, pack: mode === 'pack' })
   if (response.replacement) {
-    const { name, path, files, backup } = response.replacement
+    const { name, path, files, removed, backup } = response.replacement
+    const list = (items, verb) => items.map((file) =>
+      `<li><strong>${verb}</strong><span>${esc(file)}</span></li>`
+    ).join('')
     dialog(
       '替换「' + name + '」',
       `<p class="save-target">${icon('folder-open', 16)}${esc(path)}</p>
-       <ul>${files.map((file) => `<li>${esc(file)}</li>`).join('')}</ul>
+       <ul class="replace-files">${list(files, '写入')}${list(removed, '移除')}</ul>
        <p class="save-target">备份至 ${esc(backup)}</p>`,
       cancel + ok('备份并替换', 'save')
     )
@@ -694,6 +709,7 @@ async function persist(mode, name, settings = {}, savedPath) {
   close()
 }
 function published(response, settings) {
+  if (response.unchanged) return toast('本地 Mod 已是最新版本')
   const enable = settings.harbor?.enabled ? ' · 启用时排在 Home & Harbor 上方' : ''
   const verb = response.backup ? '已备份并替换' : '已导出'
   toast(`${verb} · ${response.path}${enable}`)
@@ -754,7 +770,7 @@ export async function save(mode = 'save', as = false, afterSave, savedPath) {
     if (s.document !== app.scene.document || s.session !== app.scene.session || s.revision !== app.scene.revision)
       throw Error('蓝图已变化，请重新打开保存窗口。')
     const settings = read()
-    await persist(destination, input.value.trim(), settings, savedPath)
+    await persist(destination, input.value.trim(), settings)
     await afterSave?.()
   }
   on('#confirm', () => submit(mode))

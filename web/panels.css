@@ -53,6 +53,7 @@
   color: var(--muted);
   font-size: 12px;
   background: var(--field);
+  white-space: nowrap;
 }
 .part-count code {
   color: var(--accent);
@@ -372,6 +373,9 @@
   color: var(--ink);
 }
 @container library (max-width: 268px) {
+  .part-count:has([data-action='modules']) > span {
+    display: none;
+  }
   .filters .row .search {
     gap: 5px;
     padding-inline: 7px;

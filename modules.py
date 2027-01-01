@@ -33,11 +33,16 @@ class Module:
 
     def info(self):
         clip = self.data
+        stored = {child for item in clip.entities.values() for child in edits._contents(item)}
+        wires = sum(
+            (n not in stored and edits._child(item, "wire") is not None)
+            + len(edits._children(edits._child(item, "circuitbox"), "wire"))
+            for n, item in clip.entities.items()
+        )
         return dict(
             name=self.name, description=self.description, created=self.created, source=self.source,
             token=self.token, anchor=clip.anchor, packages=list(clip.packages), selected=clip.selected,
-            count=len(clip.selected), total=len(clip.entities), textures=len(self.artwork),
-            wires=sum(edits._child(e, "wire") is not None for e in clip.entities.values()),
+            count=len(clip.selected), total=len(clip.entities), textures=len(self.artwork), wires=wires,
         )
 
     def skins(self, catalog):

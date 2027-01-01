@@ -226,13 +226,14 @@ class CircuitModuleTests(unittest.TestCase):
         root = ET.parse(ASSEMBLY).getroot()
         box = int(root.find("./Item[@identifier='circuitbox']").get("ID"))
         library = ModuleLibrary(Path(self.enterContext(TemporaryDirectory())))
-        library.save("延时对接", copy_selection(root, catalog, [box]))
+        info = library.save("延时对接", copy_selection(root, catalog, [box]))
         target = new_design("子艇", "Player", "1.0", "Vanilla")
         clip = library.load("延时对接").data
         result = apply(target, catalog, [dict(op="paste", x=100, y=-50)], clipboard=clip)
         pasted = result["pasted"][0]
         scene = Scene(decode(encode(target)), catalog)
         wires = scene.circuit(pasted)["wires"]
+        self.assertEqual(info["wires"], len(wires))
         self.assertEqual(len(wires), len(root.findall("./Item/CircuitBox/Wire")))
         self.assertTrue(any(w["wire"] for w in wires))
         for wire in wires:
