@@ -147,6 +147,49 @@ class HarborTests(unittest.TestCase):
         self.call("redo")
         self.assertEqual(self.call("save_options")["harbor"]["price"], 330)
 
+    def test_module_collisions_follow_filenames_with_or_without_harbor(self):
+        module = decode(self.original.read_bytes())
+        module.set("name", "内部名称")
+        self.original.write_bytes(encode(module))
+        self.call("reload")
+        for kind in ("OutpostModule", "Ruin"):
+            self.call("new", kind=kind, name="Clinic", discard=True)
+            with self.assertRaisesRegex(ValueError, "同名"):
+                self.call("publish")
+            with self.assertRaisesRegex(ValueError, "同名"):
+                self.call("export", pack=True)
+        self.open("内部名称", "mod")
+        self.call("save", name="本地诊所")
+        self.call("publish")
+        self.assertFalse(self.call("save_options")["nameInUse"])
+        self.assertTrue(self.call("publish", review=True)["unchanged"])
+        with ZipFile(BytesIO(self.call("export", pack=True))) as archive:
+            self.assertIn("本地诊所/Harbor.xml", archive.namelist())
+
+    def test_local_harbor_preserves_player_text_and_custom_settings(self):
+        target = Path(self.call("publish", name="本地诊所")["path"])
+        en = target.parent / "Harbor.en.xml"
+        text = ET.parse(en)
+        text.getroot()[1].text = "A local clinic"
+        ET.SubElement(text.getroot(), "player.note").text = "keep"
+        text.write(en, encoding="utf-8")
+        original = en.read_bytes()
+        self.open("本地诊所", "local")
+        args = dict(update=True, harbor={"price": 450}, description="医疗站")
+        plan = self.call("publish", **args)
+        self.assertNotIn(en.name, plan["replacement"]["files"])
+        self.call("publish", **args, confirmation=plan["confirmation"])
+        self.assertEqual(en.read_bytes(), original)
+        self.assertEqual(ET.parse(target.parent / "Harbor.zh.xml").getroot()[1].text, "医疗站")
+        cfg = target.parent / "Harbor.xml"
+        data = ET.parse(cfg)
+        data.getroot()[0].set("custom", "keep")
+        data.write(cfg, encoding="utf-8")
+        self.open("本地诊所", "local")
+        with self.assertRaisesRegex(ValueError, "自定义港口配置"):
+            self.call("publish", update=True, harbor={"price": 460})
+        self.assertEqual(ET.parse(cfg).getroot()[0].get("custom"), "keep")
+
     def test_guard_undo_and_conflicts(self):
         first = self.call("save_options")
         self.call("save_options", harbor={"timeStepsToBuild": 5}, dryRun=False)

@@ -679,6 +679,11 @@ class ProjectTests(unittest.TestCase):
         other = target.parent / "notes.txt"
         other.write_bytes(b"keep")
         original = target.read_bytes()
+        repeat = self.call("publish", review=True)
+        self.assertTrue(repeat["unchanged"])
+        self.assertNotIn("confirmation", repeat)
+        self.assertFalse(Path("Projects/.backups").exists())
+        self.assertEqual(target.read_bytes(), original)
         self.call("edit", operations=[dict(op="meta", attrs={"description": "更新"})], dryRun=False)
         plan = self.call("publish", review=True)
         self.assertEqual(plan["replacement"]["files"], [target.name])
@@ -718,6 +723,107 @@ class ProjectTests(unittest.TestCase):
             self.call("publish", review=True)
         self.assertEqual(decode(target.read_bytes()).get("type"), "Outpost")
 
+    def test_local_publish_does_not_mark_project_saved_or_redirect_discard(self):
+        target = Path(self.call("publish")["path"])
+        self.call("open", key=self.key("主艇", "local"), discard=True)
+        project = Path(self.call("save")["path"])
+        for description in ("首次导出", "再次导出"):
+            self.call("save_options", description=description, dryRun=False)
+            plan = self.call("publish", review=True)
+            result = self.call("publish", confirmation=plan["confirmation"])
+            self.assertTrue(result["dirty"])
+            self.assertEqual(decode(target.read_bytes()).get("description"), description)
+            self.assertEqual(decode(project.read_bytes()).get("description"), "")
+        self.assertEqual(self.call("discard")["project"], "主艇")
+        self.assertEqual(self.call("scene")["meta"]["description"], "")
+
+    def test_first_save_binds_only_this_documents_unchanged_export(self):
+        target = Path(self.call("publish")["path"])
+        with patch("textures.atomic_save", side_effect=OSError("locked")), self.assertRaisesRegex(OSError, "locked"):
+            self.call("save")
+        self.assertTrue(self.call("publish", review=True)["unchanged"])
+        self.call("save")
+        self.call("open", key=self.key("主艇"))
+        self.assertTrue(self.call("publish", review=True)["unchanged"])
+        self.call("save", name="其他项目")
+        self.call("edit", dryRun=False, operations=[dict(op="meta", attrs={"name": "主艇"})])
+        with self.assertRaisesRegex(ValueError, "另取新名称"):
+            self.call("publish", review=True)
+        self.call("new", name="另一艘艇", kind="Player", discard=True)
+        other = Path(self.call("publish")["path"])
+        original = other.read_bytes()
+        other.write_bytes(target.read_bytes())
+        self.call("save")
+        other.write_bytes(original)
+        with self.assertRaisesRegex(ValueError, "另取新名称"):
+            self.call("publish", review=True)
+
+    def test_managed_replacement_retires_only_recorded_artwork_and_rolls_back(self):
+        key = self.add_decal()
+        self.call("save")
+        target = Path(self.call("publish")["path"])
+        skins = target.parent / "Skins"
+        original = {p.name: p.read_bytes() for p in skins.iterdir()}
+        self.call("undo")
+        self.call("save")
+        plan = self.call("publish", review=True)
+        self.assertEqual(plan["replacement"]["removed"], sorted("Skins/" + name for name in original))
+        self.assertIn(key + ".png", original)
+        self.assertTrue(skins.is_dir())
+        with patch("blueprint.atomic_save", side_effect=OSError("receipt")), self.assertRaisesRegex(OSError, "receipt"):
+            self.call("publish", confirmation=plan["confirmation"])
+        self.assertEqual({p.name: p.read_bytes() for p in skins.iterdir()}, original)
+        self.assertIsNotNone(decode(target.read_bytes()).find("Structure"))
+        note = skins / "玩家说明.txt"
+        note.write_bytes(b"keep")
+        plan = self.call("publish", review=True)
+        result = self.call("publish", confirmation=plan["confirmation"])
+        self.assertEqual(list(skins.iterdir()), [note])
+        self.assertEqual(note.read_bytes(), b"keep")
+        self.assertEqual((Path(result["backup"]) / "Skins" / (key + ".png")).read_bytes(), original[key + ".png"])
+        self.assertIsNone(ET.parse(target.parent / "filelist.xml").find("Structure"))
+        self.assertTrue(self.call("publish", review=True)["unchanged"])
+
+    def test_reused_project_name_and_damaged_receipt_do_not_grant_replacement(self):
+        project = Path(self.call("save")["path"])
+        target = Path(self.call("publish")["path"])
+        self.call("new", name="主艇", kind="Player")
+        self.editor.index.result()
+        project.unlink()
+        self.call("save", description="独立项目")
+        with self.assertRaisesRegex(ValueError, "另取新名称"):
+            self.call("publish", review=True)
+        self.assertEqual(decode(target.read_bytes()).get("description"), "")
+        self.call("new", name="副艇", kind="Player")
+        self.call("publish")
+        receipt, = Path("Projects/.published").glob("*.json")
+        receipt.write_bytes(b"{")
+        self.call("save")
+        self.assertEqual(receipt.read_bytes(), b"{")
+        with self.assertRaisesRegex(ValueError, "另取新名称"):
+            self.call("publish", review=True)
+
+    def test_managed_harbor_update_removes_retired_registration(self):
+        self.call("new", name="港口", kind="OutpostModule", discard=True)
+        self.call("edit", dryRun=False, operations=[
+            dict(op="add", kind="Hull", rect=[0, 100, 200, 100]),
+            dict(op="add", kind="Gap", rect=[-4, 90, 8, 80]),
+        ])
+        self.call("save", harbor={"enabled": True})
+        target = Path(self.call("publish")["path"])
+        self.call("save", harbor={"price": 420})
+        plan = self.call("publish", review=True)
+        self.call("publish", confirmation=plan["confirmation"])
+        self.assertEqual(ET.parse(target.parent / "Harbor.xml").getroot()[0].get("price"), "420")
+        self.call("save", harbor={"enabled": False})
+        plan = self.call("publish", review=True)
+        self.assertEqual(set(plan["replacement"]["removed"]), {"Harbor.xml", "Harbor.zh.xml", "Harbor.en.xml"})
+        self.call("publish", confirmation=plan["confirmation"])
+        self.assertFalse(list(target.parent.glob("Harbor*.xml")))
+        self.assertIsNone(ET.parse(target.parent / "filelist.xml").find("PurchasableOutpostModules"))
+        self.call("open", key=self.key("港口", "local"))
+        self.assertFalse(self.call("save_options")["harbor"]["enabled"])
+
     def test_local_replacement_refuses_incompatible_type_and_linked_package(self):
         target = Path(self.call("publish")["path"])
         self.call("open", key=self.key("主艇", "local"), discard=True)
@@ -732,17 +838,28 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(decode(target.read_bytes()).get("tags"), "Shuttle")
         self.editor.index.result()
         other = self.home / "external"
+        self.assertEqual(target.parent.resolve(), self.home / "LocalMods/主艇")
         target.parent.rename(other)
         if os.name == "nt":
-            import subprocess
+            import _winapi
 
-            subprocess.run(["cmd", "/d", "/c", "mklink", "/J", str(target.parent), str(other)], check=True)
+            _winapi.CreateJunction(str(other), str(target.parent))
             self.addCleanup(target.parent.rmdir)
         else:
             target.parent.symlink_to(other, target_is_directory=True)
         with self.assertRaisesRegex(ValueError, "路径"):
             self.call("publish", update=True)
         self.assertEqual(decode((other / target.name).read_bytes()).get("tags"), "Shuttle")
+
+    def test_local_replacement_detects_legacy_enemy_submarine_entry(self):
+        target = Path(self.call("publish")["path"])
+        manifest = target.parent / "filelist.xml"
+        data = ET.parse(manifest)
+        ET.SubElement(data.getroot(), "EnemySubmarine", file="%ModDir%/敌艇.sub")
+        data.write(manifest, encoding="utf-8")
+        self.call("open", key=self.key("主艇", "local"), discard=True)
+        with self.assertRaisesRegex(ValueError, "蓝图声明"):
+            self.call("publish", update=True)
 
     def test_replacement_failure_restores_each_file(self):
         self.call("save")
@@ -761,6 +878,8 @@ class ProjectTests(unittest.TestCase):
             fault = patch("blueprint.shutil.copy2", side_effect=OSError("backup")) if failure == "backup" else patch.object(Path, "replace", replace)
             with fault, self.assertRaisesRegex(OSError, failure):
                 self.call("publish", confirmation=plan["confirmation"])
+            if failure == "backup":
+                self.assertFalse(list(Path("Projects/.backups").iterdir()))
             self.assertEqual(contents(), before)
             self.assertFalse((target.parent / "Skins").exists())
 

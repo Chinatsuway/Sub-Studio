@@ -294,6 +294,44 @@ class Library:
             raise ValueError("导出记录路径不安全。")
         return receipt
 
+    def _read_receipt(self, target):
+        receipt = self._receipt(target)
+        if not receipt.is_file():
+            return None
+        try:
+            record = json.loads(receipt.read_bytes())
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            return None
+        tracked = record.get("files") if isinstance(record, dict) else None
+        if not isinstance(tracked, dict) or target.name not in tracked or "filelist.xml" not in tracked:
+            return None
+        return record
+
+    def publication(self, target, owner, files=None):
+        record = self._read_receipt(target)
+        if not record or record.get("owner") != owner:
+            return None
+        if files is None:
+            files = _package_files(target.parent)
+        return record if record["files"].items() <= files.items() else None
+
+    def bind_project(self, project, document, rollback):
+        target = self.locals / project.stem / project.name
+        if not target.is_file() or target.resolve() != target:
+            return
+        prior = self._read_receipt(target)
+        if not prior:
+            return
+        receipt = self._receipt(target)
+        key = library_key(project)
+        if prior.get("owner") == key:
+            receipt.unlink()
+        elif document and prior.get("owner") == document and prior["files"].items() <= _package_files(target.parent).items():
+            atomic_save(receipt, json.dumps(dict(prior, owner=key)).encode(), replace=True)
+        else:
+            return
+        rollback.callback(atomic_save, receipt, json.dumps(prior).encode(), replace=True)
+
     def publish(self, root, version, skins=(), *, purchase=None, owner=None):
         name = validate_name(root.get("name", ""))
         package = self.locals / name
@@ -334,21 +372,19 @@ class Library:
                 from skinpack import check_local_artwork
 
                 check_local_artwork(self.game, folder, skins)
-        receipt = self._receipt(target)
-        prior = json.loads(receipt.read_bytes()) if receipt.is_file() else None
-        tracked = prior.get("files") if isinstance(prior, dict) else None
-        managed = (isinstance(tracked, dict) and target.name in tracked and "filelist.xml" in tracked
-                   and prior.get("owner") == owner
-                   and all(files.get(path) == digest for path, digest in tracked.items()))
-        if not source and not managed:
+        prior = self.publication(target, owner, files)
+        if not source and not prior:
             raise ValueError("同名 Mod 并非此项目导出或文件已变化，请另取新名称。")
+        tracked = prior["files"] if prior else {}
         try:
-            manifest = ET.parse(folder / "filelist.xml").getroot()
+            parser = ET.XMLParser(target=ET.TreeBuilder(insert_comments=True, insert_pis=True))
+            manifest = ET.parse(folder / "filelist.xml", parser=parser).getroot()
             previous = decode(target.read_bytes())
         except (OSError, ValueError, ET.ParseError) as exc:
             raise ValueError("无法确认同名 Mod 的内容，请另取新名称。") from exc
         kind = kind_of(root)
-        ships = [node for node in manifest.iter() if node.tag.lower() in {tag.lower() for tag in FILES.values()}]
+        ship_tags = {tag.lower() for tag in FILES.values()} | {"enemysubmarine"}
+        ships = [node for node in manifest.iter() if isinstance(node.tag, str) and node.tag.lower() in ship_tags]
         if (manifest.tag.lower() != "contentpackage" or manifest.get("name") != name
                 or manifest.get("corepackage", "false").lower() != "false"
                 or len(ships) != 1 or ships[0] not in manifest
@@ -358,7 +394,7 @@ class Library:
             raise ValueError("本地 Mod 的名称、类型或蓝图声明不匹配，请另取新名称。")
         import harbor
 
-        if (folder / harbor.FILE).exists() and not purchase:
+        if source and (folder / harbor.FILE).exists() and not purchase:
             raise ValueError("请保留港口建设选项，或换名导出独立模块。")
         backup = self.projects / ".backups" / f"{name}-{token}"
         if backup.parent.resolve() != backup.parent or backup.is_relative_to(self.locals):
@@ -369,47 +405,66 @@ class Library:
                 stage.mkdir()
                 changes = {target.name: encode(root)}
                 if purchase:
-                    changes.update(harbor.package_changes(target, root, purchase, harbor_stamp))
+                    changes.update(harbor.package_changes(target, root, purchase, harbor_stamp, previous, manifest))
                 for path, data in changes.items():
                     (stage / path).write_bytes(data)
             else:
                 write_package(stage, root, version, skins, purchase)
             staged = _package_files(stage)
+            if "checkval" in previous.attrib and "checkval" in root.attrib:
+                previous.set("checkval", root.get("checkval"))
+            if previous.attrib == root.attrib and ET.tostring(previous, "utf-8") == ET.tostring(root, "utf-8"):
+                staged[target.name] = files[target.name]
+            if not source and files.keys() & (staged.keys() - tracked.keys()):
+                raise ValueError("导出将覆盖其他文件，请另取新名称。")
+            removed = [] if source else sorted(tracked.keys() - staged.keys())
             changed = [path for path, digest in staged.items() if files.get(path) != digest]
             changed.sort(key=lambda path: (path == "filelist.xml", path == target.name))
-            if not source and any(path in files and path not in prior["files"] for path in changed):
-                raise ValueError("导出将覆盖其他文件，请另取新名称。")
-            review = dict(name=name, path=str(target), files=sorted(changed), backup=str(backup))
-            if expected is None:
-                return review, files
-            if expected != (review, files):
+            review = dict(name=name, path=str(target), files=sorted(changed), removed=removed, backup=str(backup))
+            if expected is not None and expected != (review, files):
                 raise ValueError("本地 Mod 已变化，请重新核对后导出。")
-            backup.mkdir(parents=True)
-            for path in files:
-                dest = backup / path
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(folder / path, dest)
-            if folder.resolve() != folder or _package_files(backup) != files or _package_files(folder) != files:
-                raise ValueError("备份或本地 Mod 已变化，未覆盖文件。")
+            if expected is None or not (changed or removed):
+                return review, files
+            _backup_package(folder, backup, files)
             with ExitStack() as rollback:
-                for path in changed:
+                for path in (*changed, *removed):
                     dest = folder / path
                     if dest.resolve() != dest:
                         raise ValueError("目标路径已改变，已取消替换。")
-                    if not dest.parent.exists():
-                        dest.parent.mkdir()
-                        rollback.callback(dest.parent.rmdir)
-                    if path in files:
+                    if path not in staged:
+                        dest.unlink()
+                    elif path in files:
                         (stage / path).replace(dest)
-                        rollback.callback(shutil.copy2, backup / path, dest)
                     else:
+                        if not dest.parent.exists():
+                            dest.parent.mkdir()
+                            rollback.callback(dest.parent.rmdir)
                         (stage / path).rename(dest)
                         rollback.callback(dest.unlink)
-                if managed:
-                    prior["files"].update(staged)
-                    atomic_save(receipt, json.dumps(prior).encode(), replace=True)
+                        continue
+                    rollback.callback(shutil.copy2, backup / path, dest)
+                artwork = folder / "Skins"
+                if any(path.startswith("Skins/") for path in removed) and not any(artwork.iterdir()):
+                    artwork.rmdir()
+                    rollback.callback(artwork.mkdir)
+                if prior:
+                    prior["files"] = tracked | staged if source else staged
+                    atomic_save(self._receipt(target), json.dumps(prior).encode(), replace=True)
                 rollback.pop_all()
             return review, files
+
+
+def _backup_package(folder, backup, files):
+    backup.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=backup.parent, prefix=".substudio-") as copying:
+        candidate = Path(copying) / folder.name
+        for path in files:
+            dest = candidate / path
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(folder / path, dest)
+        if folder.resolve() != folder or _package_files(candidate) != files or _package_files(folder) != files:
+            raise ValueError("备份或本地 Mod 已变化，未覆盖文件。")
+        candidate.rename(backup)
 
 
 def _package_files(folder):

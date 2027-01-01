@@ -524,14 +524,23 @@ class Studio:
         return dict(result, session=self.session, revision=self.revision, name=root.get("name"),
                     description=root.get("description", ""), kind=kind_of(root), changed=changed, committed=commit)
 
-    def _module_in_use(self, name, exclude=None):
+    def _module_in_use(self, name, *, publishing=False):
         self.index.result()
-        return any(
-            row["kind"] == "OutpostModule" and row["name"].casefold() == name.casefold()
-            and row["source"] in ("vanilla", "local", "mod")
-            and self.library.paths[key] != exclude
-            for key, row in self.library.entries.items()
-        )
+        filename = f"{name}.sub".casefold()
+        for key, row in self.library.entries.items():
+            if row["kind"] not in ("OutpostModule", "Ruin") or row["file"].casefold() != filename:
+                continue
+            path = self.library.paths[key]
+            if row["source"] not in ("vanilla", "local", "mod"):
+                continue
+            if not publishing and self.origin == "local" and path == self.source:
+                continue
+            if path == self.library.locals / name / f"{name}.sub":
+                owner = library_key(self.project) if self.project else self.document
+                if publishing or self.library.publication(path, owner):
+                    continue
+            return True
+        return False
 
     def _export(self, args):
         root, purchase, changed, directions = self._configured(args)
@@ -543,17 +552,13 @@ class Studio:
             preview = None
         prepare_export(root, args.get("name") or root.get("name"), self.version, preview)
         packaging = args["action"] == "publish" or (args["action"] == "export" and args.get("pack") is True)
-        if packaging and directions is not None:
-            errors = harbor.issues(root, purchase, self.catalog, directions)
-            if errors:
-                raise ValueError(" ".join(errors))
-            same_local = self.origin == "local" and root.get("name") == self.root.get("name")
-            name = root.get("name")
-            exclude = self.source if same_local else None
-            if args["action"] == "publish" and (args.get("review") or args.get("update")):
-                exclude = self.library.locals / name / f"{name}.sub"
-            if self._module_in_use(name, exclude):
-                raise ValueError("已有同名站点模块，请给新模块换个名称。")
+        if packaging and kind_of(root) in ("OutpostModule", "Ruin"):
+            if directions is not None:
+                errors = harbor.issues(root, purchase, self.catalog, directions)
+                if errors:
+                    raise ValueError(" ".join(errors))
+            if self._module_in_use(root.get("name"), publishing=args["action"] == "publish"):
+                raise ValueError("已有同名站点或遗迹模块，请给新模块换个名称。")
         required = [p.strip() for p in root.get("requiredcontentpackages", "").split(",") if p.strip()]
         for skin in self.textures.used(root):
             if skin.source_package and skin.source_package not in required:
@@ -573,7 +578,7 @@ class Studio:
         local = replace and self.origin == "local" and self.source == folder / f"{name}.sub"
         if replace and name != self.root.get("name"):
             raise ValueError("仅可使用当前蓝图的原名更新本地 Mod。")
-        scene = self._scene(root, self.scope) if not publish or local else None
+        scene = self._scene(root, self.scope) if not publish or (local and not self.project) else None
         backup = None
         if publish:
             registration = purchase if purchase and purchase["enabled"] else None
@@ -581,7 +586,7 @@ class Studio:
             skins = self.textures.used(root)
             if replace:
                 confirmation = args.get("confirmation")
-                options = {k: args.get(k) for k in ("revision", "name", "ship", "harbor", "description")}
+                options = {k: args.get(k) for k in ("revision", "name", "ship", "harbor", "description", "preview")}
                 pending = self.pending_publish
                 self.pending_publish = None
                 if confirmation is not None and (not pending or pending[:2] != (confirmation, options)):
@@ -592,6 +597,8 @@ class Studio:
                     source=self.source if local else None, stamp=self.source_stamp,
                     harbor_stamp=self.harbor_stamp, token=token, expected=pending[2:] if confirmation is not None else None,
                 )
+                if not review["files"] and not review["removed"]:
+                    return dict(self.status(), path=review["path"], unchanged=True)
                 if confirmation is None:
                     self.pending_publish = token, options, review, files
                     return dict(self.status(), replacement=review, confirmation=token)
@@ -599,7 +606,6 @@ class Studio:
                 backup = review["backup"]
                 if local:
                     self.source_stamp = file_stamp(target)
-                    self.saved_location = (target, "local")
                     self.harbor_stamp = harbor.stamps(target)
             else:
                 target = self.library.publish(root, self.version, skins, purchase=registration, owner=owner)
@@ -616,6 +622,7 @@ class Studio:
             key = library_key(target)
             with ExitStack() as rollback:
                 if not same_file:
+                    self.library.bind_project(target, self.document if not self.project else None, rollback)
                     previous = self._read_marks(key)
                     if previous != self.marks:
                         self._write_marks(key, self.marks)

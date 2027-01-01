@@ -4,7 +4,7 @@ import re
 import xml.etree.ElementTree as ET
 
 from blueprint import file_stamp
-from mod_loader import _fields
+from mod_loader import _children, _fields
 from textures import asset_folder
 
 DLC = "3714450"
@@ -233,8 +233,7 @@ def _xml(root):
     return ET.tostring(root, encoding="utf-8", xml_declaration=True)
 
 
-def documents(root, data):
-    name = root.get("name")
+def _definition(name, data):
     key = identifier(name)
     label = f"outpostmodule.{key}"
     definitions = ET.Element("PurchasableOutpostModules")
@@ -254,7 +253,13 @@ def documents(root, data):
         ET.SubElement(module, "ResourceCost", item=cost["item"], amount=str(cost["amount"]))
     if data["requiredResearch"]:
         ET.SubElement(module, "RequiredResearch", identifier=data["requiredResearch"])
-    result = {FILE: _xml(definitions)}
+    return _xml(definitions)
+
+
+def documents(root, data):
+    name = root.get("name")
+    label = f"outpostmodule.{identifier(name)}"
+    result = {FILE: _definition(name, data)}
     for file, language in TEXT.items():
         strings = ET.Element("infotexts", language=language)
         if language == "Simplified Chinese":
@@ -280,27 +285,41 @@ def stamps(source):
             if (source.parent / name).is_file()}
 
 
-def package_changes(source, root, data, prior):
+def package_changes(source, root, data, prior, previous, manifest):
     folder = source.parent
     if not prior or prior != stamps(source):
         raise ValueError("本地 Mod 的港口配置已变化，请重新打开或另存为新 Mod。")
-    manifest = ET.parse(folder / "filelist.xml").getroot()
-    modules = [node for node in manifest if node.tag.lower() == "outpostmodule"]
-    if len(modules) != 1 or modules[0].get("file") != "%ModDir%/" + source.name:
-        raise ValueError("请将这个模块单独导出为新 Mod。")
     name = root.get("name")
-    if any((folder / file).is_symlink() for file in prior):
-        raise ValueError("无法更新链接到其他目录的配置，请另存为新 Mod。")
-    entries = [node for node in manifest if node.tag.lower() == "purchasableoutpostmodules"]
-    if entries or any(n in prior for n in (FILE, *TEXT)):
-        if len(entries) != 1 or entries[0].get("file") != "%ModDir%/" + FILE or FILE not in prior:
-            raise ValueError("这个 Mod 使用自定义港口配置，请另存为新 Mod。")
-        cfg = ET.parse(folder / FILE).getroot()
-        if len(cfg) != 1 or cfg[0].get("identifier") != identifier(name):
-            raise ValueError("这个 Mod 包含其他港口配置，请另存为新 Mod。")
-    else:
+    entries = list(_children(manifest, "purchasableoutpostmodules"))
+    if not entries and not any(n in prior for n in (FILE, *TEXT)):
         register(manifest)
-    changes = documents(root, data)
-    if not entries:
+        changes = documents(root, data)
         changes["filelist.xml"] = _xml(manifest)
+        return changes
+    if len(entries) != 1 or entries[0].get("file") != "%ModDir%/" + FILE or FILE not in prior:
+        raise ValueError("这个 Mod 使用自定义港口配置，请另存为新 Mod。")
+    cfg = ET.parse(folder / FILE).getroot()
+    if len(cfg) != 1 or cfg[0].get("identifier") != identifier(name):
+        raise ValueError("这个 Mod 包含其他港口配置，请另存为新 Mod。")
+    changes = {}
+    original = _parse(cfg[0], _fields(cfg[0]))
+    if original != data:
+        current = ET.canonicalize(from_file=folder / FILE, strip_text=True, with_comments=True)
+        if current != ET.canonicalize(_definition(name, original), strip_text=True):
+            raise ValueError("这个 Mod 使用自定义港口配置，请另存为新 Mod。")
+        changes[FILE] = _definition(name, data)
+    old_description = previous.get("description") or name
+    description = root.get("description") or name
+    if old_description == description:
+        return changes
+    for file in TEXT.keys() & prior.keys():
+        parser = ET.XMLParser(target=ET.TreeBuilder(insert_comments=True, insert_pis=True))
+        try:
+            strings = ET.parse(folder / file, parser=parser).getroot()
+        except ET.ParseError as error:
+            raise ValueError(f"无法读取港口文本 {file}，请修复文件或另存为新 Mod。") from error
+        entry = strings.find(f"outpostmodule.{identifier(name)}.description")
+        if entry is not None and len(entry) == 0 and entry.text == old_description:
+            entry.text = description
+            changes[file] = _xml(strings)
     return changes
