@@ -5,6 +5,7 @@ from contextlib import chdir
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
@@ -659,6 +660,97 @@ class ProjectTests(unittest.TestCase):
         self.call("save")
         self.assertEqual(list(folder.iterdir()), [note])
 
+    def test_project_publish_requires_matching_receipt_and_current_review(self):
+        self.call("save")
+        target = Path(self.call("publish")["path"])
+        other = target.parent / "notes.txt"
+        other.write_bytes(b"keep")
+        original = target.read_bytes()
+        self.call("edit", operations=[dict(op="meta", attrs={"description": "更新"})], dryRun=False)
+        plan = self.call("publish", review=True)
+        self.assertEqual(plan["replacement"]["files"], [target.name])
+        self.assertEqual(plan["replacement"]["path"], str(target))
+        self.assertEqual(target.read_bytes(), original)
+        self.assertFalse(Path(plan["replacement"]["backup"]).exists())
+        with self.assertRaises(Conflict):
+            self.call("publish", confirmation="unconfirmed")
+        plan = self.call("publish", review=True)
+        self.call("save")
+        with self.assertRaises(Conflict):
+            self.call("publish", confirmation=plan["confirmation"])
+        plan = self.call("publish", review=True)
+        stat = target.stat()
+        target.write_bytes(original[:-1] + bytes([original[-1] ^ 1]))
+        os.utime(target, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        with self.assertRaises(ValueError):
+            self.call("publish", confirmation=plan["confirmation"])
+        self.assertNotEqual(target.read_bytes(), original)
+        target.write_bytes(original)
+        plan = self.call("publish", review=True)
+        result = self.call("publish", confirmation=plan["confirmation"])
+        backup = Path(result["backup"])
+        self.assertFalse(backup.is_relative_to(self.editor.library.locals))
+        self.assertEqual((backup / target.name).read_bytes(), original)
+        self.assertEqual(other.read_bytes(), b"keep")
+        self.assertEqual(decode(target.read_bytes()).get("description"), "更新")
+        self.call("new", kind="Player", name="主艇", discard=True)
+        with self.assertRaisesRegex(ValueError, "另取新名称"):
+            self.call("publish", review=True)
+        self.call("open", key=self.key("主艇"), discard=True)
+        self.call("publish", review=True)
+        root = decode(target.read_bytes())
+        root.set("type", "Outpost")
+        target.write_bytes(encode(root))
+        with self.assertRaises(ValueError):
+            self.call("publish", review=True)
+        self.assertEqual(decode(target.read_bytes()).get("type"), "Outpost")
+
+    def test_local_replacement_refuses_incompatible_type_and_linked_package(self):
+        target = Path(self.call("publish")["path"])
+        self.call("open", key=self.key("主艇", "local"), discard=True)
+        data = target.read_bytes()
+        root = decode(data)
+        root.set("tags", "Shuttle")
+        target.write_bytes(encode(root))
+        self.call("open", key=self.key("主艇", "local"), discard=True)
+        self.call("edit", operations=[dict(op="meta", attrs={"tags": "0"})], dryRun=False)
+        with self.assertRaisesRegex(ValueError, "类型"):
+            self.call("publish", update=True)
+        self.assertEqual(decode(target.read_bytes()).get("tags"), "Shuttle")
+        self.editor.index.result()
+        other = self.home / "external"
+        target.parent.rename(other)
+        if os.name == "nt":
+            import subprocess
+
+            subprocess.run(["cmd", "/d", "/c", "mklink", "/J", str(target.parent), str(other)], check=True)
+            self.addCleanup(target.parent.rmdir)
+        else:
+            target.parent.symlink_to(other, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "路径"):
+            self.call("publish", update=True)
+        self.assertEqual(decode((other / target.name).read_bytes()).get("tags"), "Shuttle")
+
+    def test_replacement_failure_restores_each_file(self):
+        self.call("save")
+        target = Path(self.call("publish")["path"])
+        self.add_decal()
+        def contents():
+            return {f.relative_to(target.parent): f.read_bytes() for f in target.parent.rglob("*") if f.is_file()}
+        before = contents()
+        for failure in ("backup", "write"):
+            plan = self.call("publish", review=True)
+            original = Path.replace
+            def replace(path, destination):
+                if destination == target.parent / "filelist.xml":
+                    raise OSError("write")
+                return original(path, destination)
+            fault = patch("blueprint.shutil.copy2", side_effect=OSError("backup")) if failure == "backup" else patch.object(Path, "replace", replace)
+            with fault, self.assertRaisesRegex(OSError, failure):
+                self.call("publish", confirmation=plan["confirmation"])
+            self.assertEqual(contents(), before)
+            self.assertFalse((target.parent / "Skins").exists())
+
     def test_enabled_export_survives_project_switch_and_local_update(self):
         key = self.add_decal()
         self.call("save")
@@ -677,7 +769,8 @@ class ProjectTests(unittest.TestCase):
         self.call("open", key=self.key("主艇", "local"), discard=True)
         self.assertTrue(self.call("status")["canUpdate"])
         self.call("edit", operations=[dict(op="meta", attrs={"description": "本地更新"})], dryRun=False)
-        self.call("publish", update=True)
+        plan = self.call("publish", update=True)
+        self.call("publish", update=True, confirmation=plan["confirmation"])
         self.assertEqual(decode(local.read_bytes()).get("description"), "本地更新")
         self.add_decal("新增装饰")
         with self.assertRaisesRegex(ValueError, "新增"):

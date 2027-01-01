@@ -176,6 +176,7 @@ class Studio:
         self.project_stamp = self.source_stamp if self.project else None
         self.base_preview = root.attrib.pop("previewimage", None) if root is not None else None
         self.document = secrets.token_hex(6) if root is not None else None
+        self.pending_publish = None
         self.root, self.scene, self.scope = root, scene, -1
         self.undo_list.clear()
         self.redo_list.clear()
@@ -458,7 +459,7 @@ class Studio:
             result.update(
                 harbor=copy.deepcopy(data), directions=directions,
                 issues=harbor.issues(root, data, self.catalog, directions),
-                nameInUse=self._module_in_use(root.get("name"), False),
+                nameInUse=self._module_in_use(root.get("name")),
                 **self.catalog.harbor.choices(self.catalog),
             )
         else:
@@ -472,12 +473,12 @@ class Studio:
         return dict(result, session=self.session, revision=self.revision, name=root.get("name"),
                     description=root.get("description", ""), kind=kind_of(root), changed=changed, committed=commit)
 
-    def _module_in_use(self, name, update):
+    def _module_in_use(self, name, exclude=None):
         self.index.result()
         return any(
             row["kind"] == "OutpostModule" and row["name"].casefold() == name.casefold()
             and row["source"] in ("vanilla", "local", "mod")
-            and not (update and self.library.paths[key] == self.source)
+            and self.library.paths[key] != exclude
             for key, row in self.library.entries.items()
         )
 
@@ -496,8 +497,11 @@ class Studio:
             if errors:
                 raise ValueError(" ".join(errors))
             same_local = self.origin == "local" and root.get("name") == self.root.get("name")
-            update = args.get("update") is True if args["action"] == "publish" else same_local
-            if self._module_in_use(root.get("name"), update):
+            name = root.get("name")
+            exclude = self.source if same_local else None
+            if args["action"] == "publish" and (args.get("review") or args.get("update")):
+                exclude = self.library.locals / name / f"{name}.sub"
+            if self._module_in_use(name, exclude):
                 raise ValueError("已有同名站点模块，请给新模块换个名称。")
         required = [p.strip() for p in root.get("requiredcontentpackages", "").split(",") if p.strip()]
         for skin in self.textures.used(root):
@@ -511,24 +515,43 @@ class Studio:
         root, purchase, changed = self._export(args)
         name = root.get("name")
         publish = args["action"] == "publish"
-        update = publish and args.get("update") is True
-        if update and name != self.root.get("name"):
-            raise ValueError("仅可使用当前蓝图的原名更新本地 Mod。")
-        scene = self._scene(root, self.scope) if not publish or update else None
         self.index.result()
+        folder = self.library.locals / name
+        replace = publish and (args.get("update") is True or args.get("confirmation") is not None
+                               or (args.get("review") is True and folder.exists()))
+        local = replace and self.origin == "local" and self.source == folder / f"{name}.sub"
+        if replace and name != self.root.get("name"):
+            raise ValueError("仅可使用当前蓝图的原名更新本地 Mod。")
+        scene = self._scene(root, self.scope) if not publish or local else None
+        backup = None
         if publish:
-            registered = kind_of(root) == "OutpostModule" and harbor.FILE in (self.harbor_stamp or {})
             registration = purchase if purchase and purchase["enabled"] else None
-            if update and registered and not registration:
-                raise ValueError("请保留港口建设选项，或换名导出独立模块。")
-            target = self.library.publish(
-                root, self.version, self.source, self.source_stamp, update, self.textures.used(root),
-                purchase=registration, harbor_stamp=self.harbor_stamp,
-            )
-            if update:
-                self.source_stamp = file_stamp(target)
-                self.saved_location = (target, "local")
-                self.harbor_stamp = harbor.stamps(target)
+            owner = library_key(self.project) if self.project else self.document
+            skins = self.textures.used(root)
+            if replace:
+                confirmation = args.get("confirmation")
+                options = {k: args.get(k) for k in ("revision", "name", "ship", "harbor", "description")}
+                pending = self.pending_publish
+                self.pending_publish = None
+                if confirmation is not None and (not pending or pending[:2] != (confirmation, options)):
+                    raise Conflict("导出确认已失效，请重新核对。")
+                token = confirmation if confirmation is not None else secrets.token_hex(12)
+                review, files = self.library.replacement(
+                    root, self.version, skins, registration, owner=owner,
+                    source=self.source if local else None, stamp=self.source_stamp,
+                    harbor_stamp=self.harbor_stamp, token=token, expected=pending[2:] if confirmation is not None else None,
+                )
+                if confirmation is None:
+                    self.pending_publish = token, options, review, files
+                    return dict(self.status(), replacement=review, confirmation=token)
+                target = Path(review["path"])
+                backup = review["backup"]
+                if local:
+                    self.source_stamp = file_stamp(target)
+                    self.saved_location = (target, "local")
+                    self.harbor_stamp = harbor.stamps(target)
+            else:
+                target = self.library.publish(root, self.version, skins, purchase=registration, owner=owner)
         else:
             folder = self.library.projects
             folder.mkdir(exist_ok=True)
@@ -568,7 +591,7 @@ class Studio:
             self.saved = self.identity
         self.index = self.pool.submit(self.library.refresh, self.catalog)
         self.revision += 1
-        return dict(self.status(), path=str(target))
+        return dict(self.status(), path=str(target), **({"backup": backup} if backup else {}))
 
     def _catalog_find(self, args):
         result = []

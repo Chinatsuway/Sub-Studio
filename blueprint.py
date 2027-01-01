@@ -5,13 +5,16 @@ import functools
 import gzip
 import hashlib
 import io
+import json
 import os
 import re
 import secrets
+import shutil
 import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
 import zlib
+from contextlib import ExitStack
 from pathlib import Path
 
 
@@ -285,42 +288,147 @@ class Library:
             raise ValueError("蓝图未附带预览图。")
         return base64.b64decode(value)
 
-    def publish(self, root, version: str, source: Path | None, stamp, update: bool, skins=(), *,
-                purchase=None, harbor_stamp=None) -> Path:
+    def _receipt(self, target):
+        receipt = self.projects / ".published" / (library_key(target) + ".json")
+        if receipt.resolve() != receipt or receipt.is_relative_to(self.locals):
+            raise ValueError("导出记录路径不安全。")
+        return receipt
+
+    def publish(self, root, version, skins=(), *, purchase=None, owner=None):
         name = validate_name(root.get("name", ""))
         package = self.locals / name
         target = package / f"{name}.sub"
-        if update:
-            if (
-                not source
-                or not source.resolve().is_relative_to(self.locals.resolve())
-                or source.stem != name
-            ):
-                raise ValueError("仅可将原名蓝图更新到当前打开的本地 Mod 文件。")
-            if not source.is_file() or file_stamp(source) != stamp:
-                raise ValueError("磁盘上的本地 Mod 已被修改或删除，请先另存为项目并核对两份改动。")
-            previous = decode(source.read_bytes())
-            if previous.get("type") != root.get("type") or previous.get("name") != name:
-                raise ValueError("蓝图名称或类型已改变，请导出为新的本地 Mod。")
-            if skins:
-                from skinpack import check_local_artwork
-
-                check_local_artwork(self.game, source.parent, skins)
-            if purchase:
-                from harbor import update_package
-
-                update_package(source, root, purchase, harbor_stamp, encode(root))
-            else:
-                atomic_save(source, encode(root), replace=True)
-            return source
         self.locals.mkdir(exist_ok=True)
+        if self.locals.resolve() != self.locals or package.is_symlink() or package.is_junction():
+            raise ValueError("无法导出到链接目录。")
         if package.exists():
             raise ValueError("本地已有同名 Mod，请改用新名称。")
         with tempfile.TemporaryDirectory(dir=self.locals, prefix=".substudio-") as staging:
             stage = Path(staging) / name
             write_package(stage, root, version, skins, purchase)
+            receipt = self._receipt(target)
+            if owner:
+                receipt.parent.mkdir(parents=True, exist_ok=True)
+                record = dict(owner=owner, files=_package_files(stage))
             stage.rename(package)
+            if owner:
+                try:
+                    atomic_save(receipt, json.dumps(record).encode(), replace=True)
+                except OSError:
+                    package.rename(stage)
+                    raise
         return target
+
+    def replacement(self, root, version, skins, purchase, *, owner, source, stamp, harbor_stamp,
+                    token, expected):
+        name = validate_name(root.get("name", ""))
+        folder = self.locals / name
+        target = folder / f"{name}.sub"
+        if self.locals.resolve() != self.locals or folder.resolve() != folder or not folder.is_dir():
+            raise ValueError("本地 Mod 路径不安全或已变化，请另取新名称。")
+        files = _package_files(folder)
+        if source:
+            if source != target or not target.is_file() or file_stamp(target) != stamp:
+                raise ValueError("磁盘上的本地 Mod 已被修改或删除，请先另存为项目并核对两份改动。")
+            if skins:
+                from skinpack import check_local_artwork
+
+                check_local_artwork(self.game, folder, skins)
+        receipt = self._receipt(target)
+        prior = json.loads(receipt.read_bytes()) if receipt.is_file() else None
+        tracked = prior.get("files") if isinstance(prior, dict) else None
+        managed = (isinstance(tracked, dict) and target.name in tracked and "filelist.xml" in tracked
+                   and prior.get("owner") == owner
+                   and all(files.get(path) == digest for path, digest in tracked.items()))
+        if not source and not managed:
+            raise ValueError("同名 Mod 并非此项目导出或文件已变化，请另取新名称。")
+        try:
+            manifest = ET.parse(folder / "filelist.xml").getroot()
+            previous = decode(target.read_bytes())
+        except (OSError, ValueError, ET.ParseError) as exc:
+            raise ValueError("无法确认同名 Mod 的内容，请另取新名称。") from exc
+        kind = kind_of(root)
+        ships = [node for node in manifest.iter() if node.tag.lower() in {tag.lower() for tag in FILES.values()}]
+        if (manifest.tag.lower() != "contentpackage" or manifest.get("name") != name
+                or manifest.get("corepackage", "false").lower() != "false"
+                or len(ships) != 1 or ships[0] not in manifest
+                or ships[0].tag != FILES.get("Player" if kind == "Shuttle" else kind)
+                or ships[0].get("file") != f"%ModDir%/{name}.sub"
+                or previous.get("name") != name or kind_of(previous) != kind):
+            raise ValueError("本地 Mod 的名称、类型或蓝图声明不匹配，请另取新名称。")
+        import harbor
+
+        if (folder / harbor.FILE).exists() and not purchase:
+            raise ValueError("请保留港口建设选项，或换名导出独立模块。")
+        backup = self.projects / ".backups" / f"{name}-{token}"
+        if backup.parent.resolve() != backup.parent or backup.is_relative_to(self.locals):
+            raise ValueError("备份目录不安全。")
+        with tempfile.TemporaryDirectory(dir=self.locals, prefix=".substudio-") as tmp:
+            stage = Path(tmp) / name
+            if source:
+                stage.mkdir()
+                changes = {target.name: encode(root)}
+                if purchase:
+                    changes.update(harbor.package_changes(target, root, purchase, harbor_stamp))
+                for path, data in changes.items():
+                    (stage / path).write_bytes(data)
+            else:
+                write_package(stage, root, version, skins, purchase)
+            staged = _package_files(stage)
+            changed = [path for path, digest in staged.items() if files.get(path) != digest]
+            # Publish assets before the blueprint and switch the manifest last.
+            changed.sort(key=lambda path: (path == "filelist.xml", path == target.name))
+            if not source and any(path in files and path not in prior["files"] for path in changed):
+                raise ValueError("导出将覆盖其他文件，请另取新名称。")
+            review = dict(name=name, path=str(target), files=sorted(changed), backup=str(backup))
+            if expected is None:
+                return review, files
+            if expected != (review, files):
+                raise ValueError("本地 Mod 已变化，请重新核对后导出。")
+            backup.mkdir(parents=True)
+            for path in files:
+                dest = backup / path
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(folder / path, dest)
+            if folder.resolve() != folder or _package_files(backup) != files or _package_files(folder) != files:
+                raise ValueError("备份或本地 Mod 已变化，未覆盖文件。")
+            with ExitStack() as rollback:
+                for path in changed:
+                    dest = folder / path
+                    if dest.resolve() != dest:
+                        raise ValueError("目标路径已改变，已取消替换。")
+                    if not dest.parent.exists():
+                        dest.parent.mkdir()
+                        rollback.callback(dest.parent.rmdir)
+                    if path in files:
+                        (stage / path).replace(dest)
+                        rollback.callback(shutil.copy2, backup / path, dest)
+                    else:
+                        (stage / path).rename(dest)
+                        rollback.callback(dest.unlink)
+                if managed:
+                    prior["files"].update(staged)
+                    atomic_save(receipt, json.dumps(prior).encode(), replace=True)
+                rollback.pop_all()
+            return review, files
+
+
+def _package_files(folder):
+    files = {}
+    for root, directories, names in folder.walk(on_error=_raise_walk_error):
+        for name in (*directories, *names):
+            path = root / name
+            if path.is_symlink() or path.is_junction():
+                raise ValueError("本地 Mod 含链接，无法安全覆盖，请另取新名称。")
+        for name in names:
+            path = root / name
+            with path.open("rb") as stream:
+                files[path.relative_to(folder).as_posix()] = hashlib.file_digest(stream, "sha256").hexdigest()
+    return files
+
+
+def _raise_walk_error(error):
+    raise error
 
 
 def write_package(stage, root, version, skins, purchase=None):

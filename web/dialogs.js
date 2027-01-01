@@ -532,9 +532,9 @@ export function properties() {
     close()
   })
 }
-async function persist(mode, name, update = false, settings = {}) {
+async function persist(mode, name, settings = {}, savedPath) {
   const scene = app.scene,
-    params = { ...guard(scene), name, update, ...settings }
+    params = { ...guard(scene), name, ...settings }
   if (['Player', 'Shuttle'].includes(scene.mainKind)) {
     const image = await call('snapshot', {
       ...guard(scene),
@@ -547,17 +547,36 @@ async function persist(mode, name, update = false, settings = {}) {
     })
     params.preview = image.png
   }
+  if (mode === 'publish') params.review = true
   const response = await call(mode === 'pack' ? 'export' : mode, { ...params, pack: mode === 'pack' })
+  if (response.replacement) {
+    const { name, path, files, backup } = response.replacement
+    dialog(
+      '确认替换本地 Mod',
+      `${savedPath ? `<p class="save-target">项目已保存：${esc(savedPath)}</p>` : ''}
+       <p class="notice">将覆盖「${esc(name)}」中的以下文件。取消不会更改本地 Mod。</p>
+       <p class="save-target">${esc(path)}</p>
+       <ul>${files.map((file) => `<li>${esc(file)}</li>`).join('')}</ul>
+       <p class="save-target">备份位置：${esc(backup)}</p>`,
+      cancel + ok('备份并替换', 'save')
+    )
+    $('#modal .dialog-actions [data-action=close]').focus()
+    on('#confirm', async () => {
+      const result = await call('publish', { ...params, confirmation: response.confirmation })
+      await app.refresh()
+      close()
+      published(result, settings)
+    })
+    return
+  }
   if (mode === 'pack' || mode === 'export') {
     const file = name + (mode === 'pack' ? '.zip' : '.sub')
     download(response, file)
     if (!window.chrome?.webview) toast('已生成 ' + file + '，请在浏览器下载记录中查看结果。', false, 'download')
   } else {
     await app.refresh()
-    if (mode === 'publish') {
-      const enable = settings.harbor?.enabled ? '请在游戏中启用并排在 Home & Harbor 上方' : '请在游戏的 Mod 菜单中启用'
-      toast(`已导出本地 Mod · ${response.path} · ${enable}`)
-    } else {
+    if (mode === 'publish') published(response, settings)
+    else {
       toast(`已保存项目 · ${response.path} · 尚未导入游戏`)
       const notice = $('#toast')
       notice.insertAdjacentHTML('beforeend', '<button id="publish-saved">导出至本地 Mod</button>')
@@ -570,6 +589,11 @@ async function persist(mode, name, update = false, settings = {}) {
     }
   }
   close()
+}
+function published(response, settings) {
+  const enable = settings.harbor?.enabled ? '请在游戏中启用并排在 Home & Harbor 上方' : '请在游戏的 Mod 菜单中启用'
+  const backup = response.backup ? ` · 备份：${response.backup}` : ''
+  toast(`已导出本地 Mod · ${response.path}${backup} · ${enable}`)
 }
 export function askClose(name) {
   const d = $('#close-document')
@@ -606,7 +630,6 @@ export async function save(mode = 'save', as = false, afterSave, savedPath) {
   const info = configurable ? await call('save_options', guard(s)) : null
   const copy = info?.harbor?.enabled && info.nameInUse && !s.canUpdate && !s.project
   const name = copy ? s.mainName.slice(0, 28) + ' 改' : s.mainName
-  const update = mode === 'publish' && s.canUpdate
   const publish = info?.harbor && mode === 'save' && !afterSave
   const modal = dialog(
     title,
@@ -614,7 +637,6 @@ export async function save(mode = 'save', as = false, afterSave, savedPath) {
     <p class="save-target">${icon('folder-open', 16)}${destination}</p>
     ${savedPath ? `<p class="save-target">项目已保存：${esc(savedPath)}</p>` : ''}
     ${saveFields(info)}
-    ${update ? '<label class="row"><input type="checkbox" id="update-source">覆盖本地 Mod 原文件</label>' : ''}
     ${s.scope >= 0 ? '<p>包含主艇和关联潜艇</p>' : ''}
     ${s.issues.length ? '<p class="notice">检查提示 · ' + s.issues.length + ' 项</p>' : ''}`,
     (publish ? `<button class="outline" id="save-publish">${icon('package')}导出本地 Mod</button>` : '') +
@@ -624,17 +646,12 @@ export async function save(mode = 'save', as = false, afterSave, savedPath) {
   const read = info ? initSaveFields(modal, info, app.catalog) : () => ({})
   const input = $('#save-name')
   input.select()
-  if (update)
-    $('#update-source').onchange = (ev) => {
-      input.disabled = ev.target.checked
-      if (input.disabled) input.value = name
-    }
   async function submit(destination) {
     if (!input.value.trim()) throw Error('请填写蓝图名称')
     if (s.document !== app.scene.document || s.session !== app.scene.session || s.revision !== app.scene.revision)
       throw Error('蓝图已变化，请重新打开保存窗口。')
     const settings = read()
-    await persist(destination, input.value.trim(), !!$('#update-source')?.checked, settings)
+    await persist(destination, input.value.trim(), settings, savedPath)
     await afterSave?.()
   }
   on('#confirm', () => submit(mode))
