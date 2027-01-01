@@ -712,6 +712,45 @@ function arcControls(e) {
   )
 }
 
+function firingControls(e) {
+  return e.components
+    .filter((c) => c.firing)
+    .map(({ name, index, firing }) => {
+      const title = name.toLowerCase() === 'electricaldischarger' ? '放电参数' : '射击参数'
+      const rows = Object.entries(firing)
+        .map(([key, value]) => field(key, value, e, name, index))
+        .join('')
+      return fold(title + (index ? ' · ' + (index + 1) : ''), rows, true, name)
+    })
+    .join('')
+}
+
+function blockedUpgrades(e) {
+  const raw = Object.entries(e.attrs).find(([k]) => k.toLowerCase() === 'disallowedupgrades')?.[1] || ''
+  return raw.split(',').map((key) => key.trim()).filter(Boolean)
+}
+
+function upgradeControls(e) {
+  if (e.kind !== 'Item' && e.kind !== 'Structure') return ''
+  const values = blockedUpgrades(e)
+  const groups = e.upgradeCategories || []
+  if (!groups.length && !values.length) return ''
+  const blocked = new Set(values.map((v) => v.toLowerCase()))
+  const option = ({ id, name, categories }) => {
+    const inherited = e.kind === 'Item' && categories?.some((key) => blocked.has(key))
+    const kind = categories ? 'module' : 'category'
+    return `<label class="property upgrade-${kind}" ${helpFor(categories ? 'UpgradeModule' : 'UpgradeCategory', e.kind)}>
+      <span class="key">${esc(name)}</span><input type="checkbox" data-upgrade="${esc(id)}"
+        ${inherited || blocked.has(id) ? 'checked' : ''} ${inherited ? 'disabled' : ''}></label>`
+  }
+  const rows = groups
+    .map((group) => (e.kind === 'Item' ? option(group) : '') + group.upgrades.map(option).join(''))
+    .join('')
+  const custom = `<label class="property" ${helpFor('DisallowedUpgrades', e.kind)}><span class="key">标识符</span>
+    <input type="text" data-field="DisallowedUpgrades" value="${esc(values.join(','))}"></label>`
+  return fold('禁止升级' + (values.length ? '  ·  ' + values.length : ''), rows + custom)
+}
+
 function rangeFields(component, a) {
   if (!a || a.readOnly) return []
   switch (component.toLowerCase()) {
@@ -855,12 +894,13 @@ function single(e) {
     .filter(
       ([k]) =>
         !protectedNames.test(k) &&
+        !(visual && k.toLowerCase() === 'disallowedupgrades') &&
         !['x', 'y', 'width', 'height', ...keys].some((n) => n.toLowerCase() === k.toLowerCase())
     )
     .map(([k, v]) => field(k, v, e))
     .join('')
-  const slots = app.device ? '' : inventorySlots(e, view)
-  const stored = (app.device ? [] : e.contents || [])
+  const slots = app.device || e.circuit ? '' : inventorySlots(e, view)
+  const stored = (app.device || e.circuit ? [] : e.contents || [])
     .filter((id) => view.byId[id])
     .map(
       (id) =>
@@ -875,7 +915,7 @@ function single(e) {
     <div><h2>${esc(e.name)}</h2><code title="${esc(e.identifier || e.kind)}"><b>#${e.id}</b> ${esc(e.identifier || e.kind)}</code></div></div>
     <div class="source-line"><span>${esc(getPref(e.key)?.custom ? '自定义贴图' : e.package || kinds[e.kind])}</span>${e.room ? `<span>${esc(view.byId[e.room]?.name)} #${e.room}</span>` : ''}</div>
     ${buttons()}${pos}
-    ${!e.parent && !app.device && canOpenDevice(e) ? button('device-open', instrumentKind(e) ? 'sliders-horizontal' : 'box', instrumentKind(e) ? '打开仪表' : '打开设备', '使用设备 (E)', 'outline') : ''}
+    ${!e.parent && !app.device && canOpenDevice(e) ? deviceButton(e) : ''}
     ${visual && !e.wire && !e.parent ? transformButtons() : ''}
     ${visual && !e.wire ? '<div class="actions">' + button('flipX', 'flip-horizontal-2', '', '水平翻转') + button('flipY', 'flip-vertical-2', '', '垂直翻转') + button('rotateL', 'rotate-ccw', '', '逆时针 15°') + button('rotateR', 'rotate-cw', '', '顺时针 15°') + '</div>' : ''}
     ${visual && getPref(e.key)?.sprite && getPref(e.key)?.skinBase !== '' ? '<div class="appearance">' + button('skin', 'image', '更换贴图') + (getPref(e.key)?.skinBase ? button('restore-skin', 'rotate-ccw', '恢复原图') : '') + '</div>' : ''}
@@ -885,6 +925,7 @@ function single(e) {
     ${arrangementTools(app, [e])}
     ${endpoint}
     ${arcControls(e)}
+    ${visual ? '<div id="weapon-settings"></div>' : ''}
     ${rangeControls(e)}
     ${lightControls(e)}
     ${fold('接线端口  ·  ' + (e.pins?.length || 0), app.device ? '' : connections(app, e), view.mode === 'wires' || !!app.connecting)}
@@ -899,6 +940,11 @@ function single(e) {
       true
     )}
     ${fold('其他属性', extra)}<div id="components"></div></div>`
+}
+function deviceButton(e) {
+  if (e.circuit) return button('device-circuit', 'cpu', '打开电路盒', '编辑内部电路', 'outline')
+  const panel = instrumentKind(e)
+  return button('device-open', panel ? 'sliders-horizontal' : 'box', panel ? '打开仪表' : '打开设备', '使用设备 (E)', 'outline')
 }
 function restoreNumberFocus(root, active) {
   if (!active || document.activeElement !== document.body) return
@@ -918,6 +964,8 @@ async function loadComponents(e, active, scrollTop) {
     revision,
   } = await call('inspect', { id: e.id })
   if (!box.isConnected || revision !== app.scene.revision) return
+  const weapons = $('#weapon-settings')
+  if (weapons) weapons.innerHTML = firingControls(item) + upgradeControls(item)
   const groups = item.components
     .map((c) => {
       const light =
@@ -925,6 +973,7 @@ async function loadComponents(e, active, scrollTop) {
       const group = Object.keys(e.ranges || {}).find((k) => k.toLowerCase() === c.name.toLowerCase())
       const promoted =
         !e.parent && group ? rangeFields(group, e.ranges[group][c.index]).map((k) => k.toLowerCase()) : []
+      if (c.firing) promoted.push(...Object.keys(c.firing).map((k) => k.toLowerCase()))
       const rows = Object.entries(c.attrs)
         .filter(([k]) => !promoted.includes(k.toLowerCase()))
         .filter(
@@ -958,7 +1007,7 @@ async function loadComponents(e, active, scrollTop) {
     `<div class="pad stack">${button('xml', 'file-code', '查看对象 XML', '', 'outline')}</div>`
   restoreFolds()
   if (scrollTop) $('#right-content').scrollTop = scrollTop
-  restoreNumberFocus(box, active)
+  restoreNumberFocus(box.closest('.inspected'), active)
 }
 async function propertyChange(node) {
   if (node.id === 'wire-type') {
@@ -970,8 +1019,15 @@ async function propertyChange(node) {
   const e = view.byId[id],
     op = { op: 'set', id }
   let operations = [op]
-  const { dim, field, component, index } = node.dataset
-  if (dim !== undefined) {
+  const { dim, field, component, index, upgrade } = node.dataset
+  if (upgrade) {
+    const checked = node.checked
+    operations = () => {
+      const values = blockedUpgrades(view.byId[id]).filter((key) => key.toLowerCase() !== upgrade)
+      if (checked) values.push(upgrade)
+      return [{ op: 'set', id, attrs: { DisallowedUpgrades: values } }]
+    }
+  } else if (dim !== undefined) {
     if (!node.value || !Number.isInteger(Number(node.value))) {
       renderRight(true)
       throw Error('请输入整数坐标或尺寸')
@@ -1016,7 +1072,8 @@ async function propertyChange(node) {
   } else return
   pendingFields++
   try {
-    await app.edit(operations, '修改 ' + (field ? propertyName(field, component) : '位置与尺寸'))
+    const label = upgrade ? '禁止升级' : field ? propertyName(field, component) : '位置与尺寸'
+    await app.edit(operations, '修改 ' + label)
   } catch (err) {
     renderRight(true)
     throw err

@@ -513,7 +513,7 @@ async function refresh(force = false, opts = {}) {
       !view.selection.has(app.device.id) ||
       !(app.device.pane === 'inventory'
         ? usableInventory(device)
-        : app.device.pane === 'control'
+        : app.device.pane === 'control' || app.device.pane === 'circuit'
           ? canOpenDevice(device)
           : device.pins?.length)
     )
@@ -699,6 +699,7 @@ async function action(a, el) {
     return
   }
   if (a === 'device-open' && e) return openDevice(app, e)
+  if (a === 'device-circuit' && e?.circuit) return openDevice(app, e, 'circuit')
   if (a === 'arrange-circuit') return editCircuit(app)
   if (
     a.startsWith('analysis-') ||

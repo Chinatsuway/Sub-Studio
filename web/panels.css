@@ -798,6 +798,21 @@ summary:hover,
 .fold-body > details {
   margin-inline: calc(-1 * var(--gutter));
 }
+.property:is(.upgrade-category, .upgrade-module) {
+  grid-template-columns: 1fr auto;
+  cursor: pointer;
+}
+.upgrade-category .key {
+  color: var(--ink);
+  font-weight: 600;
+}
+.upgrade-category ~ .upgrade-module {
+  padding-left: 14px;
+}
+.upgrade-module:has(:disabled) {
+  opacity: 0.55;
+  cursor: default;
+}
 .fold-body .obj-row {
   padding: 7px 0;
 }

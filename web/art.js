@@ -874,13 +874,13 @@ export class Art {
   }
 
   hit(e, prefab, x, y, tolerance = 0) {
+    let transparent
     for (const part of this.shapes(e, prefab)) {
       if (
         x < part.left - tolerance ||
         x > part.right + tolerance ||
         -y < part.top - tolerance ||
-        -y > part.bottom + tolerance ||
-        !part.tint[3]
+        -y > part.bottom + tolerance
       )
         continue
       const [rx, ry] = rotate(x - part.cx, -y - part.cy, -part.angle)
@@ -888,9 +888,13 @@ export class Art {
       const v = part.height / 2 + (part.flipY ? -ry : ry)
       if (u < -tolerance || v < -tolerance || u > part.width + tolerance || v > part.height + tolerance)
         continue
+      if (!part.tint[3]) {
+        transparent = part
+        continue
+      }
       const s = part.sprite
       const image = s && this.images.get(s.texture)?.image
-      if (part.wire || !image) return true
+      if (part.wire || !image) return part
       const [ax, ay, sw, sh] = s.src
       const [sx, sy, ox, oy] = part.tile ?? [part.width / sw, part.height / sh, 0, 0]
       const tx = Math.floor(mod((Math.max(0, Math.min(u, part.width - 1e-6)) - ox) / sx, sw))
@@ -898,8 +902,8 @@ export class Art {
       const ctx = (this.sample ??= canvas(1, 1).getContext('2d', { willReadFrequently: true }))
       ctx.clearRect(0, 0, 1, 1)
       ctx.drawImage(image, ax + tx, ay + ty, 1, 1, 0, 0, 1, 1)
-      if (ctx.getImageData(0, 0, 1, 1).data[3] > 8) return true
+      if (ctx.getImageData(0, 0, 1, 1).data[3] > 8) return part
     }
-    return false
+    return transparent
   }
 }

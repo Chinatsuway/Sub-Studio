@@ -246,7 +246,7 @@ def _machine_prices(path):
 def _prefab_nodes(root, override=False, wrecked=False):
     tag = root.tag.lower()
     if tag in ("items", "prefabs", "structures", "override", "itemextensions",
-               "factions", "technologies", "purchasableoutpostmodules"):
+               "factions", "technologies", "purchasableoutpostmodules", "upgrademodules"):
         for child in root:
             yield from _prefab_nodes(
                 child, override or tag == "override", root.get("prefabtype", "").lower() == "wrecked"
@@ -307,7 +307,7 @@ class Catalog:
         self._zh = {}
         self._overrides = set()
         self._specs = {kind: {} for kind in (
-            "Item", "Structure", "ItemExtensions", "Faction", "Technology", "PurchasableOutpostModule"
+            "Item", "Structure", "ItemExtensions", "Faction", "Technology", "PurchasableOutpostModule", "Upgrade"
         )}
         self._clear = defaultdict(int)
         self._parents = set()
@@ -339,6 +339,7 @@ class Catalog:
         self.harbor.technologies = {key for key, _ in self._selected("Technology")}
         for _, spec in self._selected("PurchasableOutpostModule"):
             self.harbor.register(spec, self)
+        self.upgrades = self._upgrade_categories()
         for kind, collection in self._specs.items():
             if kind == "ItemExtensions":
                 continue
@@ -356,6 +357,28 @@ class Catalog:
         for key, spec in self._specs.pop(kind).items():
             if spec.owner.index >= self._clear[kind]:
                 yield key, spec
+
+    def _upgrade_categories(self):
+        groups = {}
+        modules = []
+        for key, spec in self._selected("Upgrade"):
+            attrs = _fields(spec.element)
+            label = attrs.get("nameidentifier", "").lower()
+            category = spec.element.tag.lower() == "upgradecategory"
+            tag = (label or "upgradecategory." + key) if category else "upgradename." + (label or key)
+            name = self.texts.get(tag, key) if label or not attrs.get("name") else attrs["name"]
+            if category:
+                groups[key] = dict(
+                    id=key, name=name, wall=_yes(attrs.get("wallupgrade", "")),
+                    targets=set(_csv(attrs.get("items", ""))), upgrades=[],
+                )
+            else:
+                modules.append(dict(id=key, name=name, categories=_csv(attrs.get("categories", ""))))
+        for module in modules:
+            for key in module["categories"]:
+                if key in groups:
+                    groups[key]["upgrades"].append(module)
+        return [group for group in groups.values() if group["upgrades"]]
 
     def key(self, kind: str, identifier: str) -> str:
         identifier = identifier.lower().strip()
@@ -441,6 +464,7 @@ class Catalog:
                 "text": "Text",
                 "uistyle": "UIStyle",
                 "factions": "Faction",
+                "upgrademodules": "Upgrade",
                 "purchasableoutpostmodules": "PurchasableOutpostModule",
                 "technology": "Technology",
             }.get(tag.lower())

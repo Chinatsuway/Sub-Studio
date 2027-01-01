@@ -15,7 +15,7 @@ STYLE_NAMES = set(
     ConnectionPanel ConnectionPanelConnection ConnectionPanelScrew ConnectionPanelConnector
     ConnectionPanelWire ConnectionPanelLabel InventorySlot ScanLines HorizontalLine VerticalLine OutlineFrame
     StatusMonitorButton.HullStatus StatusMonitorButton.ElectricalView StatusMonitorButton.ItemFinder
-    YouAreHereCircle PingCircle
+    YouAreHereCircle PingCircle CircuitBoxFrame CircuitBoxTop
 """.lower().split()
 )
 REACTOR_LAYERS = {
@@ -29,6 +29,7 @@ REACTOR_LAYERS = {
     "graphline",
 }
 ITEM_LAYERS = {
+    "circuitbox": {"connectionsprite", "connectionscrewsprite", "wireconnectorsprite"},
     "steering": {"steeringindicator", "maintainposindicator", "maintainposoriginindicator"},
     "sonar": {
         "linesprite",

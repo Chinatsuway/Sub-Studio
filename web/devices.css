@@ -1,4 +1,5 @@
 @import './instruments.css';
+@import './circuit-editor.css';
 
 #device {
   --surface: #0c100e;

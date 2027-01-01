@@ -1142,7 +1142,8 @@ class EditorTests(unittest.TestCase):
             dict(op="add", identifier="divingsuitlocker", x=-140, y=980, attrs={"Layer": "Cabinets"})
         )
         self.call("focus", ids=[], mode="wires", rect=[-300, 1250, 600, 500])
-        x, y, w, h = self.inspect(locker)["rect"]
+        cabinet = self.inspect(locker)
+        x, y, w, h = cabinet["rect"]
         point = self.screen([x + w / 2, 940])
         self.assertGreater(y, 940)
         self.assertLess(y - h, 940)
@@ -1158,7 +1159,9 @@ class EditorTests(unittest.TestCase):
         p.keyboard.press("e")
         self.assertEqual(p.locator("#device").get_attribute("data-pane"), "pins")
         p.locator('#device [data-device="inventory"]').click()
-        self.assertEqual(p.locator("#device .slot").count(), 2)
+        slots = sum(c["capacity"] for c in cabinet["containers"] if c["drawInventory"] and c["allowDragAndDrop"])
+        self.assertGreater(slots, 0)
+        self.assertEqual(p.locator(f'#device .slot[data-stow="{locker}"]').count(), slots)
         p.locator('[data-action="device-close"]').click()
         p.locator('[data-left="layers"]').click()
         p.locator('[data-lock="Cabinets"]').click()

@@ -19,7 +19,7 @@ from installation import BASE, service_id
 TEXTURES = (".png", ".jpg", ".jpeg", ".webp", ".bmp")
 Mode = Literal["agent", "design", "rooms", "wires", "paths", "clean"]
 AnalysisMode = Literal["coverage", "trace", "wire"]
-SnapshotMode = Literal[Mode, "palette", AnalysisMode]
+SnapshotMode = Literal[Mode, "palette", "circuit", AnalysisMode]
 GenerationTarget = Literal["both", "hulls", "waypoints"]
 GenerationMode = Literal["rooms", "paths", "agent"]
 System = Literal[
@@ -46,6 +46,7 @@ MODES = {
     "paths": "路径点",
     "clean": "纯净预览",
     "palette": "部件候选图集",
+    "circuit": "电路盒内部",
     "coverage": "炮塔射界分析",
     "trace": "追踪信号或电力来源",
     "wire": "只看一根电线",
@@ -57,6 +58,7 @@ INSTRUCTIONS = (
     "用 generate 预览并补全舱室、间隙和船员路径点。"
     "用 analyze(mode='coverage') 查盲区及预留炮座，传 hypothetical 试装。analyze(mode='trace',ids=[设备或线号]) 反查来源。image=false 只取数据。"
     "用 edit 批量排布、镜像、整理电路、设置走线和属性；analyze 可带同一批 operations 先看改动效果。"
+    "用 inspect(ids=[盒号]) 读电路盒，snapshot(mode='circuit',ids=[盒号]) 看盒内图。edit 支持 circuit 操作。"
     "用 editor_settings 读取或按要求调整编辑器的吸附、排列及电路整理偏好。"
     "hasDocument=false 时可用 search(source='library') 选图，再用 document(open) 打开，或用 document(new) 新建。"
     "snapshot(mode='clean',lighting=true) 预览灯光，lightTime 指定预览秒数。"
@@ -165,6 +167,29 @@ def schema():
                     {"op": "set", "id": 4, "component": "Turret", "attrs": {"RotationLimits": [315, 405]}}
                 ],
             },
+        },
+        "circuitBox": {
+            "inspect": {"action": "inspect", "ids": [707]},
+            "view": {"action": "snapshot", "mode": "circuit", "ids": [707]},
+            "coordinates": "盒内原点在中心，X 向右，Y 向上，两轴范围 -4096 到 4096。元件使用实体 ID 或批内别名，接盒外端口用盒号。断线和标签用盒内编号 local。",
+            "operations": [
+                {"op": "add", "identifier": "circuitbox", "as": "box", "x": 0, "y": 0},
+                {"op": "circuit", "id": "box", "action": "add", "identifier": "delaycomponent",
+                 "position": [-96, 0], "as": "delay"},
+                {"op": "set", "id": "delay", "component": "DelayComponent", "attrs": {"Delay": 2}},
+                {"op": "circuit", "id": "box", "action": "connect", "from": ["box", "signal_in0"],
+                 "to": ["delay", "signal_in"], "wire": "greenwire"},
+                {"op": "circuit", "id": "box", "action": "connect", "from": ["delay", "signal_out"],
+                 "to": ["box", "signal_out0"], "wire": "redwire"},
+                {"op": "circuit", "id": "box", "action": "rename", "pin": "signal_out0", "value": "延时输出"},
+            ],
+            "examples": [
+                {"op": "circuit", "id": 707, "action": "move", "component": 847, "position": [50, 300]},
+                {"op": "circuit", "id": 707, "action": "disconnect", "local": 0},
+                {"op": "circuit", "id": 707, "action": "remove", "component": 847},
+                {"op": "circuit", "id": 707, "action": "label", "position": [20, 520], "header": "静音模式"},
+                {"op": "circuit", "id": 707, "action": "remove_label", "local": 0},
+            ],
         },
         "clipboard": {
             "copy": {"action": "copy", "ids": [240, 267], **stamp},
@@ -442,6 +467,8 @@ class Client:
                 "formula": "X=rect[0]+u/zoom, Y=rect[1]-v/zoom",
                 "labels": "point 为引线指向的像素 [u,v]，x,y,w,h 为标签框。精确位置用 inspect(ids) 读取。",
             }
+            if result["mode"] == "circuit":
+                result["pixelToWorld"]["labels"] = "position 为盒内坐标，point 和 pins 为截图像素。两侧端口使用电路盒 ID。"
         return result
 
     async def _generate(self, data):
@@ -711,6 +738,7 @@ def mcp_server():
         annotations=read,
         description=(
             "按实体 ID 读取精确坐标、属性、组件、端口、库存、关联和诊断。xml=true 返回原始 XML。\n"
+            "电路盒的 circuit 包含元件 ID、端口和内部接线。射击参数见 components[].firing，可禁止的升级见 upgradeCategories。\n"
             "depth 默认 0，设为 1 至 4 可按层数展开连接网络或舱室邻接图。\n"
             "单个加工台或分解台用 recipes=true 展开 fabrication。q 搜索配方，ready 只看材料齐全的配方，\n"
             "offset 翻页，recipe 填配方 key，可查原料缺口、来源和产出。"
@@ -752,6 +780,7 @@ def mcp_server():
         description=(
             "返回 PNG、坐标映射和标注目标 ID。agent 标注对象，clean 看实物，rooms 看舱室，wires 看接线，\n"
             "paths 看路径，design 看设计。ids 聚焦已知实体，rect 优先指定游戏坐标范围，annotate 只给指定实体加标注。\n"
+            "circuit 用 ids=[电路盒 ID] 查看内部元件、端口和接线。可带 operations 预演，rect 使用盒内坐标。\n"
             "agent 或 design 单选炮塔时显示射界，turretArc.pivot 为转轴游戏坐标，handles 为各手柄的截图像素坐标。\n"
             "lighting=true 显示编辑器灯光预览。lightTime 为闪烁和脉冲取样时间（秒），默认 0。\n"
             "key 可指定 library 中的任意蓝图，不切换当前文档，不能与 operations 或 palette 同用。\n"
@@ -973,7 +1002,8 @@ def mcp_server():
         annotations=change,
         description=(
             "按顺序执行一批操作。默认 dryRun=true 预演。先用 snapshot 预览，传 dryRun=false 一次提交。\n"
-            "operations 支持 add、generate、move、transform、arrange、mirror、arrange_circuit、set、duplicate、paste、remove、meta、connect、rewire、route、link、contain、stock、skin。\n"
+            "operations 支持 add、generate、move、transform、arrange、mirror、arrange_circuit、circuit、set、duplicate、paste、remove、meta、connect、rewire、route、link、contain、stock、skin。\n"
+            "电路盒用 op=circuit、id=盒号、action=add/move/connect/disconnect/remove/rename/label/remove_label。元件参数用 set，完整示例见 overview(section='schema').circuitBox。\n"
             "arrange 传 ids、mode=left/right/top/bottom/centerX/centerY/center/distributeX/distributeY，reference=first/last/selection/room/编号，分布可选 basis=gaps/centers 与 spacing。\n"
             "mirror 按 axis=x 或 y 与 position 坐标镜像复制。arrange_circuit 按信号方向整理 ids，可设 columnGap、rowGap、route。\n"
             "set 与 route 可一次传 ids。connect 和 route 可用 via 指定中间折点或 {x:坐标}/{y:坐标} 走线，attrs 设置 Layer、HiddenInGame、SpriteDepth，wireAttrs 设置 UseSpriteDepth、Width。\n"

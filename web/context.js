@@ -136,6 +136,8 @@ export function objectMenu(app, ev, entity, { point, snapped, hits = [] } = {}) 
     if (!e.wire && e.pins?.some((p) => p.wires.length))
       add('trace', 'route', '追踪来源', () => app.showAnalysis('trace', [e.id]))
     const control = instrumentKind(e)
+    if (e.circuit)
+      add('device-circuit', 'cpu', '打开电路盒', () => openDevice(app, e, 'circuit'), wiring && pins ? '' : 'E')
     if (control)
       add(
         'device-control',
@@ -150,7 +152,7 @@ export function objectMenu(app, ev, entity, { point, snapped, hits = [] } = {}) 
         'cable',
         '打开接线端口',
         () => openDevice(app, e, 'pins'),
-        wiring || (!slots && !control) ? 'E' : ''
+        wiring || (!slots && !control && !e.circuit) ? 'E' : ''
       )
     if (slots)
       add(

@@ -121,7 +121,8 @@ class SurveyTests(unittest.TestCase):
         self.assertEqual(box["labels"]["signal_in1"], "silent_running_toggle")
         self.assertEqual(len(box["components"]), 14)
         self.assertIn(
-            dict(local="0", wire=850, **{"from": [847, "state_out"], "to": [849, "signal_in"]}), box["wires"]
+            dict(local="0", wire=850, prefab="bluewire", **{"from": [847, "state_out"], "to": [849, "signal_in"]}),
+            box["wires"],
         )
         self.assertEqual(sc.inspect(707)["circuit"], box)
         self.assertTrue(all(0 not in [w["from"][0], w["to"][0]] for w in box["wires"]))

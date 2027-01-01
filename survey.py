@@ -425,8 +425,8 @@ class Survey:
             params = _parameters(element, definition, mismatch, not details)
             if params:
                 row["settings"] = params
-            if details and element.find("CircuitBox") is not None:
-                row["circuit"] = self.scene.circuit(n)
+            if details and "circuit" in e:
+                row["circuit"] = e["circuit"]
             if e["containers"]:
                 row["inventory"] = [
                     dict(

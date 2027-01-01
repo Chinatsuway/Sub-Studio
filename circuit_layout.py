@@ -88,11 +88,11 @@ class _Signals:
         for n, name in self.pins:
             if (n, name) in self.buses or not self.output((n, name)):
                 self.inputs[n].append(name)
-        for n, parts in self.parts.items():
+        for n in self.parts:
             item = scene.entities[n]
             if item["disabled"] or not item["pins"]:
                 continue
-            if "circuitbox" in parts and scene.elements[n].find("CircuitBox") is not None:
+            if "circuit" in item:
                 self._box(n)
         for wire, ends in sorted(scene.endpoints.items()):
             cable = scene.entities.get(wire)

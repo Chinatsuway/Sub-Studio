@@ -462,7 +462,7 @@ export function gestures(app) {
         }
       }
       const copy = copyAt(x, y, ev)
-      const hits = copy && !ev.altKey ? [] : view.pick(x, y)
+      const hits = copy && !ev.altKey ? [] : view.pick(x, y, ev.altKey)
       let e = copy || hits[0]
       if (ev.altKey && hits.length) {
         const index = cycle && Math.hypot(cycle.x - x, cycle.y - y) < 5 ? (cycle.index + 1) % hits.length : 0
@@ -645,7 +645,7 @@ export function gestures(app) {
       board.removeAttribute('title')
       const edge = corner(x, y)
       const copy = copyAt(x, y, ev)
-      const hits = copy ? [copy] : view.pick(x, y)
+      const hits = copy ? [copy] : view.pick(x, y, ev.altKey)
       const e =
         app.toolName === 'wire'
           ? deviceTarget(app, hits) || (!app.connecting && hits.find((el) => el.wire))
@@ -821,6 +821,11 @@ export function gestures(app) {
       ) {
         if (ev.key === 'Escape' || (ev.key === 'Enter' && ev.target.matches('input') && !ev.target.form))
           ev.target.blur()
+        return
+      }
+      const box = ev.target.closest?.('.box-editor') || document.querySelector('#device:not([hidden]) .box-editor')
+      if (box?.shortcut?.(ev)) {
+        ev.preventDefault()
         return
       }
       const key = navigate(ev)

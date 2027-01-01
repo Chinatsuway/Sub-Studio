@@ -1,4 +1,5 @@
 import unittest
+from itertools import pairwise
 from types import SimpleNamespace
 from xml.etree import ElementTree as ET
 
@@ -10,7 +11,7 @@ from scene import Scene, center, contains
 
 
 def blueprint(body, kind="Player"):
-    base = dict(scale=1, resizeX=False, resizeY=False, hasBody=True)
+    base = {"scale": 1, "resizeX": False, "resizeY": False, "hasBody": True}
     prefabs = {
         "wall": base,
         "platform": dict(base, platform=True),
@@ -104,11 +105,53 @@ class WaypointGenerationTests(unittest.TestCase):
                 self.assertEqual(ladder, "8")
                 self.assertEqual(x, 240)
                 levels.append(y)
+                exits = [center(nodes[i]["rect"]) for i in e["links"] if "ladders" not in nodes[i]["attrs"]]
+                self.assertEqual(len(exits), 2 if y in (110, 350, 590) else 0)
+                self.assertTrue(all(py == y for _, py in exits))
             else:
                 self.assertIn(y, (110, 350, 590))
         self.assertTrue({110, 350, 590}.issubset(levels))
         levels.sort()
-        self.assertLessEqual(max(b - a for a, b in zip(levels, levels[1:])), 75)
+        self.assertLessEqual(max(b - a for a, b in pairwise(levels)), 75)
+
+    def test_walk_between_ladder_and_door(self):
+        for sill in (0, 16):
+            with self.subTest(sill=sill):
+                scene = blueprint(f"""
+                  <Hull ID="1" rect="0,240,480,240"/>
+                  <Hull ID="2" rect="480,240,260,240"/>
+                  <Gap ID="3" rect="464,{208 + sill},32,208" horizontal="true"/>
+                  <Item ID="4" rect="464,{208 + sill},32,208" linked="3"><Door/></Item>
+                  <Item ID="5" rect="391,240,16,240"><Ladder/></Item>
+                """)
+                result, _, _ = generate(scene)
+                self.assert_connected(result)
+                nodes = paths(result)
+                (door,) = [e for e in nodes.values() if e["attrs"].get("gap") == "3"]
+                (landing,) = [e for e in nodes.values() if center(e["rect"]) == [399, 110]]
+                self.assertEqual(landing["attrs"]["ladders"], "5")
+                self.assertEqual(len(door["links"]), 2)
+                for anchor in (landing, door):
+                    (step,) = [nodes[i] for i in anchor["links"] if 399 < center(nodes[i]["rect"])[0] < 480]
+                    self.assertEqual(center(step["rect"])[1], center(anchor["rect"])[1])
+                    self.assertNotIn("ladders", step["attrs"])
+                    self.assertNotIn("gap", step["attrs"])
+                _, repeat, _ = generate(result)
+                self.assertFalse(repeat.created or repeat.changed or repeat.deleted)
+
+    def test_walk_uses_the_deck_at_a_door_when_hulls_extend_into_the_floor(self):
+        for sill in (0, 36):
+            with self.subTest(sill=sill):
+                scene = blueprint(f"""
+                  <Hull ID="1" rect="0,240,480,272"/>
+                  <Hull ID="2" rect="480,240,260,256"/>
+                  <Gap ID="3" rect="464,{192 + sill},32,192" horizontal="true"/>
+                  <Item ID="4" rect="464,{192 + sill},32,192" linked="3"><Door/></Item>
+                  <Structure ID="5" identifier="wall" rect="0,0,740,40"/>
+                """)
+                result, _, _ = generate(scene)
+                self.assert_connected(result)
+                self.assertEqual({center(e["rect"])[1] for e in paths(result).values()}, {110 + sill})
 
     def test_rotated_wall_blocks_both_directions(self):
         scene = blueprint("""
@@ -123,6 +166,25 @@ class WaypointGenerationTests(unittest.TestCase):
             self.assertGreater(abs(x - 300), 12)
             self.assertTrue(all((center(nodes[n]["rect"])[0] - 300) * (x - 300) > 0 for n in point["links"]))
         self.assertEqual([i["code"] for i in result.issues if i.get("system") == "paths"], ["path-island"])
+
+    def test_short_ramp_keeps_the_intermediate_level_before_a_door(self):
+        scene = blueprint("""
+          <Hull ID="1" rect="0,352,320,352"/>
+          <Hull ID="2" rect="320,352,48,304"/>
+          <Hull ID="3" rect="368,352,320,256"/>
+          <Gap ID="4" rect="304,304,32,256" horizontal="true"/>
+          <Gap ID="5" rect="359,304,34,208" horizontal="true"/>
+          <Item ID="6" rect="364,304,24,208" linked="5"><Door/></Item>
+        """)
+        result, _, _ = generate(scene)
+        self.assert_connected(result)
+        nodes = paths(result)
+        self.assertIn(158, [center(e["rect"])[1] for e in nodes.values()])
+        for node in nodes.values():
+            y = center(node["rect"])[1]
+            for other in node["links"]:
+                rise = abs(center(nodes[other]["rect"])[1] - y)
+                self.assertLessEqual(rise, 0 if node["attrs"].get("gap") == "5" else 60)
 
     def test_two_ladders_share_one_hatch(self):
         scene = blueprint("""
@@ -174,6 +236,18 @@ class WaypointGenerationTests(unittest.TestCase):
             (x1, y1), (x2, y2) = sorted(center(nodes[n]["rect"]) for n in mid["links"])
             self.assertTrue(x1 < 320 < x2)
             self.assertEqual(y1 > y2, flip == "true")
+
+    def test_corridor_does_not_branch_into_middle_of_short_stairs(self):
+        scene = blueprint("""
+          <Hull ID="1" rect="0,320,480,200"/>
+          <Hull ID="2" rect="0,120,480,120"/>
+          <Structure ID="3" identifier="stairs" rect="156,190,128,190"/>
+        """)
+        result, _, _ = generate(scene)
+        self.assert_connected(result)
+        nodes = paths(result)
+        (mid,) = [e for e in nodes.values() if center(e["rect"]) == [220, 161]]
+        self.assertEqual(sorted(center(nodes[n]["rect"]) for n in mid["links"]), [[161, 100], [279, 222]])
 
     def test_regional_rebuild_preserves_manual_nodes_and_boundary_links(self):
         scene = blueprint("""

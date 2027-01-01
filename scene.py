@@ -6,10 +6,12 @@ from collections import Counter, defaultdict
 from math import cos, isfinite, radians, sin
 from xml.etree import ElementTree as ET
 
+import circuit_box
 from blueprint import kind_of
 from catalog import _csv, _number, light_values
 from device_ranges import device_ranges
 from edits import (
+    _FIRING,
     _PREFAB_FIELDS,
     _get,
     _use_saved_values,
@@ -227,6 +229,38 @@ def components(element, catalog, full=False):
                 row["displayText"] = catalog.texts.get(text.lower(), text)
         result.append(row)
     return result
+
+
+def _firing_fields(components, definition, use_saved):
+    count = Counter()
+    for source in definition:
+        kind = source.tag.lower()
+        fields = _FIRING.get(kind)
+        if not fields:
+            continue
+        index = count[kind]
+        count[kind] += 1
+        row = next((c for c in components if c["name"].lower() == kind and c["index"] == index), None)
+        if row is None:
+            row = dict(name=source.tag, index=index, attrs={})
+            components.append(row)
+        saved = {k.lower(): v for k, v in row["attrs"].items()} if use_saved else {}
+        row["firing"] = {
+            key: saved.get(key.lower(), _get(source, key, default)) for key, default in fields.items()
+        }
+
+
+def _upgrade_choices(catalog, prefab, definition):
+    wall = prefab["kind"] == "Structure"
+    if wall and not prefab.get("hasBody"):
+        return []
+    allowed = _csv(_get(definition, "allowedupgrades"))
+    tags = {prefab["identifier"], *_csv(prefab.get("tags", ""))}
+    return [
+        dict(id=g["id"], name=g["name"], upgrades=g["upgrades"])
+        for g in getattr(catalog, "upgrades", ())
+        if g["wall"] == wall and (wall or g["id"] in allowed or not tags.isdisjoint(g["targets"]))
+    ]
 
 
 def _shared_hud(source, target, catalog):
@@ -466,16 +500,6 @@ class Scene:
                     info["monitorCondition"] = round(condition * 100, 4)
                 if ranges := device_ranges(element, prefab, self.catalog):
                     info["ranges"] = ranges
-                box = element.find("CircuitBox")
-                if box is not None:
-                    labels = {
-                        e.get("name"): e.get("value")
-                        for e in box.findall("*/ConnectionLabelOverride")
-                        if e.get("value")
-                    }
-                    for pin in info["pins"]:
-                        if pin["name"] in labels:
-                            pin["customLabel"] = pin["label"] = labels[pin["name"]]
                 for pin in info["pins"]:
                     for i, wire in enumerate(pin["wires"]):
                         self.endpoints[wire].append(
@@ -492,6 +516,8 @@ class Scene:
         docking_ports = {s.get("linkedto") for s in self.root.findall("LinkedSubmarine")}
         parked = defaultdict(list)
         for n, device in self.entities.items():
+            if any(part["name"].lower() == "circuitbox" for part in device["components"]):
+                device["circuit"] = circuit_box.read(self, device)
             for wid in device.get("disconnectedWires", ()):
                 parked[wid].append(n)
         for id_, e in self.entities.items():
@@ -671,40 +697,7 @@ class Scene:
         )
 
     def circuit(self, id_):
-        box = self.elements[id_].find("CircuitBox")
-        entity = self.entities[id_]
-        containers = entity["containers"]
-        labels = {p["name"]: p["customLabel"] for p in entity["pins"] if p.get("customLabel")}
-
-        def backing(node, container):
-            address = node.get("backingitemid")
-            if not address or not containers:
-                return None
-            slot, stack = (int(i) for i in address.split(","))
-            slots = containers[min(container, len(containers) - 1)]["slots"]
-            if 0 <= slot < len(slots) and 0 <= stack < len(slots[slot]):
-                return slots[slot][stack]
-            return None
-
-        modules = {n.get("id"): backing(n, 0) for n in box.findall("Component")}
-        wires = []
-        for wire in box.findall("Wire"):
-            entry = {"local": wire.get("id"), "wire": backing(wire, 1)}
-            for terminal in ("From", "To"):
-                node = wire.find(terminal)
-                if node is None:
-                    continue
-                target, pin = node.get("target"), node.get("name")
-                ref = modules.get(target) if target else id_
-                entry[terminal.lower()] = [ref, pin]
-            wires.append(entry)
-        return dict(
-            labels=labels,
-            components=[
-                dict(local=k, id=v, name=self.entities.get(v, {}).get("name")) for k, v in modules.items()
-            ],
-            wires=wires,
-        )
+        return self.get(id_)["circuit"]
 
     def inspect(self, id_, xml=False, depth=0):
         id_ = int(id_)
@@ -725,8 +718,6 @@ class Scene:
             related=[summary(self.entities[i]) for i in sorted(neighbors) if i in self.entities],
             issues=[i for i in self.issues if id_ in i["ids"]],
         )
-        if element.find("CircuitBox") is not None:
-            result["circuit"] = self.circuit(id_)
         if entity["kind"] == "Hull":
             result["passages"] = self.passages[id_]
             result["occupants"] = [
@@ -734,6 +725,12 @@ class Scene:
                 for e in self.entities.values()
                 if e.get("room") == id_ and not e.get("parent") and e["kind"] == "Item"
             ]
+        if entity["kind"] in ("Item", "Structure") and (prefab := self.catalog.prefabs.get(entity["key"])):
+            definition = getattr(self.catalog, "definitions", {}).get(entity["key"])
+            if definition is not None and entity["kind"] == "Item":
+                _firing_fields(result["components"], definition, _use_saved_values(element, prefab))
+            if choices := _upgrade_choices(self.catalog, prefab, definition):
+                result["upgradeCategories"] = choices
         if entity.get("host"):
             result["hostRect"] = self.entities[entity["host"]]["rect"]
         if depth:

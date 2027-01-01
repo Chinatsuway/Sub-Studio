@@ -300,21 +300,31 @@ export class View {
   overlay(e) {
     return this.layerVisible('@' + (e.wire ? 'Wire' : e.kind))
   }
-  pick(x, y, throughLabels = false) {
+  pick(x, y, cycle = false) {
     const [wx, wy] = this.world(x, y)
-    const tag =
-      !throughLabels && this.labels.find((l) => x >= l.x && x <= l.x + l.w && y >= l.y && y <= l.y + l.h)
+    const tag = !cycle && this.labels.find((l) => x >= l.x && x <= l.x + l.w && y >= l.y && y <= l.y + l.h)
     if (tag) {
       const e = this.byId[tag.id]
       return e && this.visible(e) && !this.isLocked(e) ? [e] : []
     }
     const hits = []
+    const transparent = []
     for (const e of this.order) {
       if (!this.selectable(e)) continue
       const pad = (e.wire ? 4 : e.kind === 'WayPoint' ? 6 : 1) / this.zoom
-      if (types[e.kind] ? inside(e.rect, wx, wy, pad) : this.art.hit(e, this.prefabs[e.key], wx, wy, pad))
-        hits.push(e)
+      if (types[e.kind]) {
+        if (inside(e.rect, wx, wy, pad)) hits.push(e)
+        continue
+      }
+      const part = this.art.hit(e, this.prefabs[e.key], wx, wy, pad)
+      if (!part) continue
+      if (part.tint[3]) hits.push(e)
+      else if (this.mode !== 'clean') {
+        if (!cycle && this.selection.has(e.id)) hits.unshift(e)
+        else transparent.push(e)
+      }
     }
+    hits.push(...transparent)
     const rank = (e) =>
       e.kind === 'Gap' || e.kind === 'WayPoint'
         ? 0

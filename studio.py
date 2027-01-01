@@ -510,7 +510,7 @@ class Studio:
                 self.harbor_stamp = harbor.stamps(target)
         else:
             folder = self.library.projects
-            folder.mkdir(exist_ok=True)
+            folder.mkdir(parents=True, exist_ok=True)
             target = folder / f"{name}.sub"
             same_file = target == self.project
             if same_file and (not target.is_file() or file_stamp(target) != self.project_stamp):

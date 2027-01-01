@@ -1,6 +1,7 @@
 import { call, loadCatalog, readResponse, waitForStudio } from './client.js'
 import { snapshot } from './view.js'
 import { Art } from './art.js'
+import { circuitSnapshot } from './box-graph.js'
 
 import { surveyImage } from './survey.js'
 let catalog, art
@@ -34,9 +35,9 @@ window.renderBlueprint = async (options = {}) => {
     catalog = await loadCatalog()
     art = new Art()
   }
-  const result =
-    options.mode === 'survey'
-      ? await surveyImage(scene, catalog, options.report, art)
-      : await snapshot(scene, catalog, options, art)
+  let result
+  if (options.mode === 'survey') result = await surveyImage(scene, catalog, options.report, art)
+  else if (options.mode === 'circuit') result = await circuitSnapshot(scene, catalog, options, art)
+  else result = await snapshot(scene, catalog, options, art)
   return { ...result, result: scene.result, name: scene.meta.name, kind: scene.kind, scope: scene.scope ?? -1 }
 }

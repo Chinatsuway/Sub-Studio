@@ -5,16 +5,17 @@ import { clamp } from './math.js'
 import { cableAt, panelLayout, patchMarkup, paintPanel } from './patchboard.js'
 import { $, actionBtn, esc, icon, pickOptions, popup } from './ui.js'
 import { inventorySlots } from './inventory.js'
+import { mountCircuit } from './circuit-editor.js'
 import { instrumentKind, mountInstrument, updateInstruments } from './instruments.js'
 
 export { instrumentKind }
 
 export function usableInventory(e) {
-  return e?.containers?.some((c) => c.capacity && c.drawInventory && c.allowDragAndDrop)
+  return !e?.circuit && e?.containers?.some((c) => c.capacity && c.drawInventory && c.allowDragAndDrop)
 }
 
 export function canOpenDevice(e) {
-  return !!(e && !e.wire && (usableInventory(e) || e.pins?.length || instrumentKind(e)))
+  return !!(e && !e.wire && (e.circuit || usableInventory(e) || e.pins?.length || instrumentKind(e)))
 }
 
 export function deviceTarget(app, hits) {
@@ -24,6 +25,7 @@ export function deviceTarget(app, hits) {
 
 function preferredPane(app, e) {
   if ((app.view.mode === 'wires' || app.toolName === 'wire') && e.pins?.length) return 'pins'
+  if (e.circuit) return 'circuit'
   if (instrumentKind(e)) return 'control'
   return usableInventory(e) ? 'inventory' : 'pins'
 }
@@ -161,6 +163,7 @@ function renderUnit(unit, app, e, pane, peer, previous) {
   const slots = usableInventory(e)
   const wired = !!e.pins?.length
   const tabs = [
+    e.circuit && instrumentTab(pane, 'circuit', '电路', 'cpu'),
     kind && instrumentTab(pane, 'control', '仪表', 'sliders-horizontal'),
     wired && instrumentTab(pane, 'pins', '接线', 'cable'),
     slots && instrumentTab(pane, 'inventory', '库存', 'box'),
@@ -175,7 +178,8 @@ function renderUnit(unit, app, e, pane, peer, previous) {
     ${canPair ? `<button data-device-pair title="并排查看关联设备" aria-label="并排查看关联设备">${icon('panel-right', 16)}<span>并排</span></button>` : ''}
     ${peer ? `<button data-unpair title="取消并排" aria-label="取消并排">${icon('x', 16)}</button>` : actionBtn('device-close', 'x', '', '关闭设备 (E)')}
   </div>`
-  if (pane === 'control') mountInstrument(unit, app, e, previous?.instrument)
+  if (pane === 'circuit') mountCircuit(unit, app, e)
+  else if (pane === 'control') mountInstrument(unit, app, e, previous?.instrument)
   else if (pane === 'inventory') {
     unit.insertAdjacentHTML(
       'beforeend',
@@ -196,6 +200,7 @@ function renderUnit(unit, app, e, pane, peer, previous) {
 
 export function renderDevice(app) {
   const root = $('#device')
+  for (const unit of root.children) unit.dispose?.()
   const state = app.device
   const e = state && app.view.byId[state.id]
   if (!e) {
@@ -231,6 +236,7 @@ export function renderDevice(app) {
   root.hidden = app.view.mode === 'clean'
   if (root.hidden) return
   const dimensions = (item, pane) => {
+    if (pane === 'circuit') return clamp(innerWidth * 0.78, 900, 1590)
     if (pane === 'pins') return clamp(innerWidth * 0.295, 468, 535)
     if (pane === 'inventory') return clamp(innerWidth * 0.29, 432, 576)
     const kind = instrumentKind(item)

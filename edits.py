@@ -415,7 +415,7 @@ def describe(element, catalog):
 
 def _component(parent, definition, light=None):
     kind = definition.tag.lower()
-    defaults = _EDITABLE.get(kind, {})
+    defaults = _COMPONENT_DEFAULTS.get(kind, {})
     component = ET.SubElement(parent, definition.tag, defaults)
     for key, value in definition.attrib.items():
         saved_key = _FIELD_NAMES.get(key.lower())
@@ -446,6 +446,7 @@ _SIGNAL = dict(Output="1", FalseOutput="0")
 _LOGIC = dict(**_SIGNAL, TimeFrame="0", MaxOutputLength="200")
 _TRANSFER = dict(CanBeOverloaded="true", OverloadVoltage="2", FireProbability="0.15")
 _EDITABLE = {
+    "circuitbox": dict(Locked="false"),
     "memorycomponent": dict(Value="", Writeable="true", MaxValueLength="200"),
     "controller": dict(**_SIGNAL, IsToggle="false", State="false"),
     "signalcheckcomponent": dict(**_SIGNAL, TargetSignal="", MaxOutputLength="200"),
@@ -529,6 +530,12 @@ _EDITABLE = {
     "itemcontainer": dict(AutoFill="true", ContainableRestrictions=""),
     "quality": dict(QualityLevel="0"),
 }
+_FIRING = {
+    "turret": dict(MaxChargeTime="0", Reload="5", ShotsPerBurst="1", DelayBetweenBursts="0"),
+    "rangedweapon": dict(MaxChargeTime="0"),
+    "electricaldischarger": dict(Reload="0.25"),
+}
+_COMPONENT_DEFAULTS = _EDITABLE | _FIRING
 _OTHER_FIELDS = frozenset(
     """
     IsActive IsOn Msg AllowInGameEditing PickingTime CanBePicked PowerConsumption
@@ -539,7 +546,7 @@ _OTHER_FIELDS = frozenset(
 """.split()
 )
 _FIELD_NAMES = {key.lower(): key for key in _OTHER_FIELDS}
-_FIELD_NAMES.update({key.lower(): key for defaults in _EDITABLE.values() for key in defaults})
+_FIELD_NAMES.update({key.lower(): key for defaults in _COMPONENT_DEFAULTS.values() for key in defaults})
 
 _MAP_FIELDS = """
     rect Layer IsDisabled HiddenInGame Scale SpriteDepth DisallowedUpgrades RemoveIfLinkedOutpostDoorInUse
@@ -833,7 +840,7 @@ def _attribute_name(element, key, definition):
         return _FIELD_NAMES.get(field, key)
     if field in fields:
         return fields[field]
-    owners = [name for name, defaults in _EDITABLE.items() if _FIELD_NAMES.get(field) in defaults]
+    owners = [name for name, defaults in _COMPONENT_DEFAULTS.items() if _FIELD_NAMES.get(field) in defaults]
     hint = f"，请指定 component={','.join(owners)}" if owners else "，请检查属性名和组件名称"
     raise ValueError(f"{element.tag} 没有属性 {key}{hint}")
 
@@ -856,7 +863,7 @@ def prefab_resets(element, definition):
         return {}
     kind = element.tag.lower()
     fields = _PREFAB_FIELDS.get(kind, ())
-    defaults = _EDITABLE.get(kind, {})
+    defaults = _COMPONENT_DEFAULTS.get(kind, {})
     changes = {}
     for key, saved in element.attrib.items():
         field = key.lower()
@@ -963,6 +970,25 @@ def _attrs(element, values, *, meta=False, definition=None):
                 raise ValueError(f"{key} 应为 true 或 false")
         elif element.tag.lower() == "pump" and field in {"maxflow", "flowpercentage"}:
             value = str(_number(value, key))
+        elif element.tag.lower() == "delaycomponent" and field == "delay":
+            delay = _number(value, "信号延迟")
+            if not 0 <= delay <= 60:
+                raise ValueError("信号延迟应在 0 至 60 秒之间")
+            value = str(delay)
+        elif element.tag.lower() == "turret" and field == "shotsperburst":
+            count = _integer(value, "每轮连发数")
+            if not 1 <= count <= 100:
+                raise ValueError("每轮连发数应在 1 至 100 之间")
+            value = str(count)
+        elif _FIELD_NAMES.get(field) in _FIRING.get(element.tag.lower(), {}):
+            seconds = _number(value, key)
+            if seconds < 0:
+                raise ValueError("等待时间不能为负数")
+            if field != "maxchargetime":
+                maximum = 60 if element.tag.lower() == "electricaldischarger" else 1000
+                if seconds > maximum:
+                    raise ValueError(f"间隔不能超过 {maximum} 秒")
+            value = str(seconds)
         elif element.tag.lower() == "turret" and field in {"rotationlimits", "barrelpos"}:
             parts = value.split(",")
             if len(parts) != 2:
@@ -1002,6 +1028,11 @@ def _wire_ends(element):
             yield int(_get(link, "w", 0)), int(end) if end else None
         for wid in _ids(_get(panel, "disconnectedwires")):
             yield wid, None
+
+
+def _require_wire_slot(n, pin):
+    if len(pin["wires"]) >= pin["maxWires"]:
+        raise ValueError(f"#{n} 的 {pin['name']} 端口已接满 {pin['maxWires']} 条线")
 
 
 def _check_connection(first, last):
@@ -1214,8 +1245,11 @@ class _Batch:
             self.used.add(n)
             return n
 
+        self.circuit_owners = {}
         for e in root:
             _map_references(e, reserve)
+            if (box := _child(e, "circuitbox")) is not None:
+                self.circuit_owners.update((n, box) for n in _contents(e))
         self.created = []
         self.changed = set()
         self.override_changes = set()
@@ -1512,6 +1546,11 @@ class _Batch:
 
         self.circuit_layouts.append(arrange_circuit(self, op))
 
+    def circuit(self, op):
+        from circuit_box import Circuit
+
+        return Circuit(self, op["id"]).edit(op)
+
     def set(self, op, *, move_dependents=True):
         if "ids" in op:
             fields = {key: value for key, value in op.items() if key != "ids"}
@@ -1520,6 +1559,8 @@ class _Batch:
             return
         n = self._resolve(op["id"])
         e = self.entities[n]
+        if _get(self.circuit_owners.get(n), "locked").lower() == "true":
+            raise ValueError(f"#{n} 所在的电路盒已锁定")
         definition = _definition(e, self.catalog) if e.tag in {"Item", "Structure"} else None
         if "component" in op:
             index = _integer(op.get("index", 0), "组件下标")
@@ -1628,8 +1669,8 @@ class _Batch:
         if index is None:
             raise ValueError(f"#{n} 没有端口 {name}，可用端口：{_csv(p['name'] for p in pins) or '无'}")
         pin = pins[index]
-        if require_space and len(pin["wires"]) >= pin["maxWires"]:
-            raise ValueError(f"#{n} 的 {name} 端口已接满 {pin['maxWires']} 条线")
+        if require_space:
+            _require_wire_slot(n, pin)
         return n, index, pin
 
     def _saved_pin(self, n, index):
@@ -1806,7 +1847,7 @@ class _Batch:
         parents = self._parents()
         owner = parents.get(child)
         if owner is not None and _child(self.entities[owner], "circuitbox") is not None:
-            raise ValueError("电路箱按槽位引用内部元件，无法单独取出")
+            raise ValueError("请在电路盒内移除元件或断开电线")
         if destination is not None:
             seen = {child}
             ancestor = self._resolve(destination)
@@ -1819,7 +1860,7 @@ class _Batch:
                 raise ValueError("请先断开物品上的电线")
         return child, owner
 
-    def _slot(self, op, child=None):
+    def _slot(self, op, child=None, *, in_box=False):
         if child is None:
             identifier = op.get("identifier")
             if not isinstance(identifier, str) or not identifier.strip():
@@ -1833,8 +1874,8 @@ class _Batch:
             item = self.entities[child]
         dest = self._resolve(op.get("container"))
         container = self.entities[dest]
-        if _child(container, "circuitbox") is not None:
-            raise ValueError("电路箱的元件需要使用内部电路编辑器")
+        if not in_box and _child(container, "circuitbox") is not None:
+            raise ValueError("请在电路盒内添加元件")
         index = _integer(op.get("index", 0), "容器下标")
         owner_def = _definition(container, self.catalog)
         saved = _children(container, "itemcontainer")
@@ -1936,7 +1977,7 @@ class _Batch:
             if parent in targets:
                 continue
             if _child(e, "circuitbox") is not None and targets.intersection(_contents(e)):
-                raise ValueError(f"电路箱 #{parent} 按槽位引用内部元件，无法直接删除其中的物品")
+                raise ValueError(f"请在电路盒 #{parent} 内移除元件或断开电线")
         for n in sorted(targets):
             self.root.remove(self.entities.pop(n))
         self.deleted.update(targets)
@@ -2019,6 +2060,7 @@ _OPERATIONS = {
         "arrange",
         "mirror",
         "arrange_circuit",
+        "circuit",
         "set",
         "meta",
         "connect",

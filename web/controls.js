@@ -41,6 +41,11 @@ const bounds = {
   maxforce: [1],
   openingspeed: [0.1],
   closingspeed: [0.1],
+  maxchargetime: [0.1, 0],
+  delay: [0.1, 0, 60],
+  timeframe: [0.1, 0],
+  shotsperburst: [1, 1, 100],
+  delaybetweenbursts: [0.1, 0, 1000],
 }
 const textFields = new Set(
   `name tags layer linked identifier specialtag text output falseoutput value outputvalue falseoutputvalue
@@ -51,8 +56,10 @@ const decimal = /^(?:[+-]?(?:\d+\.?\d*|\.\d+)(?:[Ee][+-]?\d+)?)$/
 const rgb = /^(?:\d{1,3},\s*){2,3}\d{1,3}$/
 const pairNames =
   /^(?:textureoffset|texturescale|dropshadowoffset|offset|holdpos|aimpos|guiframeoffset|propellerpos|barrelpos|rotationlimits|size|swingamount|swingspeed|offsetonselectedmultiplier|disallowattachingoversize|offsetonselected|lightoffset|triggerdistance|detectoffset|bodyoffset|exitpointsize|(?:spawn|crew)area(?:bounds|offset))$/i
-function limits(key, e, p) {
+function limits(key, e, p, component) {
   const l = key.toLowerCase()
+  if (l === 'reload') return [0.1, 0, component?.toLowerCase() === 'electricaldischarger' ? 60 : 1000]
+  if (l === 'range' && component?.toLowerCase() === 'lightcomponent') return [10, 0, 4096]
   if (l === 'scale') return [0.1, e?.kind === 'Structure' ? 0.1 : (p?.minScale ?? 0.01), p?.maxScale ?? 10]
   if (l === 'spritedepth' && e?.kind === 'Item') return [0.1, 0.001, 0.9]
   return bounds[l]
@@ -80,8 +87,7 @@ export function field(key, value, e, component, index, prefab) {
     safe = esc(raw)
   const isText = textFields.has(lower) || /^(msg\d*|color\d+)$/.test(lower)
   const attr = `${data} aria-label="${esc(label)}"`
-  const config =
-    lower === 'range' && component?.toLowerCase() === 'lightcomponent' ? [10, 0, 4096] : limits(key, e, prefab)
+  const config = limits(key, e, prefab, component)
   let input,
     vector = false
   if (!isText && /^(true|false)$/i.test(raw)) {
@@ -110,6 +116,8 @@ export function field(key, value, e, component, index, prefab) {
     const spec = config || [Number.isInteger(+raw) ? 1 : 0.1]
     input = stepper(label, spec) + `<input type="number" step="any" ${attr} value="${safe}">`
     if (lower === 'rotation') input += '<span class="suffix">°</span>'
+    if (['reload', 'maxchargetime', 'delaybetweenbursts'].includes(lower))
+      input += '<span class="suffix">秒</span>'
   } else if (lower === 'name' && raw && e?.name && e.name !== raw && /[\u3400-\u9fff]/.test(e.name)) {
     input = `<input type="text" ${attr} data-raw-name="${safe}" value="${esc(e.name)}">`
   } else input = `<input type="text" ${attr} value="${safe}">`

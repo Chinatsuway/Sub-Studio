@@ -18,6 +18,11 @@ from scene import center, contains, overlap, rotated_bounds
 
 HEIGHT = 110
 LADDER_STEP = 75
+DOOR_REACH = 70
+
+
+def _gap_height(rect):
+    return rect[1] - rect[3] + min(HEIGHT, rect[3] - 10)
 
 
 def _samples(left, right, step, margin=0):
@@ -84,6 +89,7 @@ class _Network:
         self.gaps = {}
         self.ladders = {}
         self.stairs = []
+        self.stair_mids = set()
         self.platforms = []
         self.points = []
         self.edges = []
@@ -209,14 +215,13 @@ class _Network:
         self.points.append(candidate)
         return candidate
 
+    def skip_link(self, a, b):
+        return a.id and b.id and (
+            self.group(a) is self.group(b) or not (self.inside(a.pos) or self.inside(b.pos))
+        )
+
     def connect(self, a, b):
-        if a is None or b is None or a is b or a.pos == b.pos:
-            return
-        if (
-            a.id
-            and b.id
-            and (self.group(a) is self.group(b) or not (self.inside(a.pos) or self.inside(b.pos)))
-        ):
+        if a is None or b is None or a is b or a.pos == b.pos or self.skip_link(a, b):
             return
         if not self.clear(a, b):
             return
@@ -272,7 +277,20 @@ class _Network:
                     for u in _samples(a, b, 50, 24)
                 ):
                     continue
-                self.rows.append((n, a, b, y))
+                landings = []
+                for gap in self.gaps.values():
+                    if not gap["horizontal"] or not gap.get("doorIds") or n not in gap["sides"]:
+                        continue
+                    gx, gy, gw, gh = gap["rect"]
+                    level = _gap_height(gap["rect"])
+                    if (
+                        a - 40 <= gx + gw // 2 <= b + 40
+                        and bottom + 40 <= level <= top - 50
+                        and abs(level - y) <= DOOR_REACH
+                        and any(abs(z - (gy - gh)) <= CLIMB_HEIGHT for _, _, z in spans)
+                    ):
+                        landings.append(level)
+                self.rows.append((n, a, b, min(landings, key=lambda z: abs(z - y), default=y)))
 
     def open_below(self, room, x):
         return (
@@ -329,6 +347,8 @@ class _Network:
             a = self.point(x + 5, top if left else bottom, tolerance=40)
             b = self.point(x + w - 5, bottom if left else top, tolerance=40)
             mid = self.point(x + w / 2, (top + bottom) / 2, tolerance=40)
+            if mid and mid not in (a, b):
+                self.stair_mids.add(mid)
             self.connect(a, mid)
             self.connect(mid, b)
 
@@ -409,37 +429,80 @@ class _Network:
                     if room in e["sides"] and y - h + 40 <= level <= y - 20:
                         p = self.point(x + w // 2, level, g, tolerance=CLIMB_HEIGHT) or p
             if p is None and e["horizontal"]:
-                p = self.point(x + w // 2, y - h + (h // 2 if self.ruin else min(HEIGHT, h - 10)), g)
+                p = self.point(x + w // 2, y - h + h // 2 if self.ruin else _gap_height(e["rect"]), g)
             if p is None and (self.ruin or None in e["sides"]):
                 p = self.point(x + w // 2, y - h // 2, g)
             if p and None in e["sides"]:
                 self.exits.append((p, e))
 
     def add_rows(self):
+        fixed = tuple(self.points)
         for n, left, right, y in self.rows:
             row = []
-            for p in self.points:
+            landings = {}
+            for p in fixed:
                 x, py = p.pos
-                if abs(y - py) > CLIMB_HEIGHT:
+                if abs(y - py) > CLIMB_HEIGHT or p in self.stair_mids:
                     continue
                 if p.gap:
                     e = self.gaps.get(p.gap)
-                    if e and e["horizontal"] and n in e["sides"] and left - 40 <= x <= right + 40:
-                        row.append(p)
-                elif left <= x <= right or (
+                    if not (e and e["horizontal"] and n in e["sides"] and left - 40 <= x <= right + 40):
+                        continue
+                elif not left <= x <= right and not (
                     p.ladder and left - 100 <= x <= right + 100 and contains(self.rooms[n], (x, y))
                 ):
+                    continue
+                if p.ladder:
+                    other = landings.get(p.ladder)
+                    if other is None or abs(py - y) < abs(other.pos[1] - y):
+                        landings[p.ladder] = p
+                else:
                     row.append(p)
+            row.extend(landings.values())
             tolerance = max(32, min(self.spacing * 0.7, (right - left) * 0.4))
             for x in _samples(left, right, self.spacing, 50):
                 if any(abs(p.pos[0] - x) < (tolerance if p.id else 32) for p in row):
                     continue
                 if self.old and self.open_below(n, x):
                     continue
-                if p := self.point(x, y):
+                if (p := self.point(x, y)) and p not in self.stair_mids:
                     row.append(p)
             for a, b in pairwise(sorted(row, key=lambda p: p.pos)):
-                self.join_span(a, b)
+                self.walk(a, b)
+
+    def walk(self, a, b):
+        if self.skip_link(a, b):
+            return
+        if b.ladder and not a.ladder:
+            a, b = b, a
+        ax, ay = a.pos
+        bx, by = b.pos
+        capacity = abs(bx - ax) // 16 - 1
+        levels = []
+        if capacity > 0 and abs(ay - by) > CLIMB_HEIGHT:
+            levels.append(round((ay + by) / 2))
+        if ay != by:
+            if len(levels) < capacity and (a.ladder or a.gap in self.doors):
+                levels.insert(0, ay)
+            if len(levels) < capacity and (b.ladder or b.gap in self.doors):
+                levels.append(by)
+        elif capacity > 0 and a.ladder and (b.ladder or b.gap):
+            levels.append(ay)
+        if not levels:
+            self.join_span(a, b)
+            return
+        steps = [
+            _Point((round(ax + (bx - ax) * i / (len(levels) + 1)), level))
+            for i, level in enumerate(levels, 1)
+        ]
+        if any(not self.inside(p.pos) for p in steps) or any(
+            not self.clear(u, v) for u, v in pairwise([a, *steps, b])
+        ):
+            self.join_span(a, b)
+            return
+        points = [self.point(*step.pos, tolerance=0) for step in steps]
+        for start, end in pairwise([a, *points, b]):
+            self.join_span(start, end)
 
     def join_span(self, a, b):
         length = dist(a.pos, b.pos)
@@ -447,7 +510,7 @@ class _Network:
         if length <= limit:
             self.connect(a, b)
             return
-        if (a.id and b.id and self.group(a) is self.group(b)) or not self.clear(a, b):
+        if self.skip_link(a, b) or not self.clear(a, b):
             return
         previous = a
         count = max(2, round(length / self.spacing))
@@ -488,17 +551,20 @@ class _Network:
                 if e["horizontal"] and not e.get("doorIds") and not self.ruin:
                     rooms.extend(self.rooms[k] for k in self.scene.entities[room]["links"] if k in self.rooms)
                 for q in self.points:
-                    if q is p or not any(contains(r, q.pos) for r in rooms):
+                    if q is p or q in self.stair_mids or not any(contains(r, q.pos) for r in rooms):
                         continue
                     d = (q.pos[axis] - p.pos[axis]) * direction
                     side = abs(q.pos[1 - axis] - p.pos[1 - axis])
                     if 0 < d <= (500 if self.ruin else max(self.spacing * 1.7, 170)) and side <= (
-                        500 if self.ruin else 70
+                        500 if self.ruin else DOOR_REACH
                     ):
                         options.append((d * d + side * side if self.ruin else d + side / 5, q))
                 for _, q in sorted(options, key=lambda opt: opt[0]):
                     if self.clear(p, q):
-                        self.connect(p, q)
+                        if e["horizontal"] and not self.ruin:
+                            self.walk(p, q)
+                        else:
+                            self.connect(p, q)
                         break
 
     def exterior_ring(self):

@@ -121,7 +121,7 @@ export default {
   ApplyEffectsToCharactersInsideSub: '原版触发器未使用此开关。',
 
   Reload: '两次射击的基础间隔（秒）。',
-  'Turret.Reload': '两次发射的基础间隔（秒），受弹药、角色加成和连发间隔影响。',
+  'Turret.Reload': '两发之间的基础等待时间（秒）。弹药和炮手加成会改变实际间隔。',
   'MeleeWeapon.Reload': '两次挥击的基础间隔（秒），受近战攻速和武器品质影响。',
   BarrelPos: '炮管转轴相对底座贴图左上角的 X、Y 偏移（像素）。',
   BarrelRotation: '喷口相对工具的转角（度）。',
@@ -171,7 +171,8 @@ export default {
   'Turret.Spread': '射弹散角（度）以瞄准方向为中心，左右各占一半。',
   'RangedWeapon.Spread': '技能达标时的基础散角（度），技能不足或双持时可能增大。',
   'Projectile.Spread': '射弹自身的散角（度）。多发射线采用固定散布时，此值为相邻射线的夹角。',
-  MaxChargeTime: '开火前的基础蓄力时间（秒），填 0 则无需蓄力。',
+  MaxChargeTime: '按住扳机蓄力多久才开火（秒）。设为 0 可直接开火。',
+  'Turret.MaxChargeTime': '从按下扳机到蓄力完成的时间（秒）。填 0 可跳过蓄力，实际耗时受弹药和炮手加成影响。',
   RecoilDistance: '开火后炮管向后移动的最大距离（像素），只影响动画。',
   SpinningBarrelDistance: '旋转炮管贴图横向移动的幅度（像素）。',
   FiringOffset: '射弹生成点相对转轴的偏移（像素），随炮管转动。',
