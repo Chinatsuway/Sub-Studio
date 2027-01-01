@@ -183,6 +183,8 @@ class ModuleTests(unittest.TestCase):
         _winapi.CreateJunction(str(self.folder), str(library.root))
         with self.assertRaises(ValueError):
             library.delete("配电")
+        with self.assertRaisesRegex(ValueError, "链接目录"):
+            ModuleLibrary(library.root / "下级").scan()
         self.assertTrue((self.folder / ("配电" + SUFFIX)).is_file())
 
     def test_mcp_preview_and_commit(self):

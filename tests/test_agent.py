@@ -113,7 +113,7 @@ class AgentTests(unittest.TestCase):
             for extension, packed in ((".ZIP", True), (".sub", False)):
                 target = Path(folder) / ("导出" + extension)
                 args = dict(action="export", path=str(target))
-                self.assertEqual(_prepare_transfer(args), target)
+                self.assertEqual(_prepare_transfer(args), target.resolve())
                 self.assertEqual(args, dict(action="export", pack=packed))
                 self.assertFalse(target.exists())
 

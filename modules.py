@@ -119,7 +119,7 @@ class ModuleLibrary:
         self.root = Path(os.path.abspath(root))
 
     def _paths(self):
-        if self.root.resolve() != self.root:
+        if any(p.is_symlink() or p.is_junction() for p in (self.root, *self.root.parents)):
             raise ValueError("组合库不能使用链接目录。")
         return sorted(self.root.glob(f"*{SUFFIX}"), key=lambda p: p.name.casefold())
 
@@ -128,7 +128,7 @@ class ModuleLibrary:
         return next((p for p in self._paths() if p.name.lower() == target), None)
 
     def _read(self, path):
-        if path.is_symlink() or not path.is_file() or path.resolve().parent != self.root:
+        if path.is_symlink() or not path.is_file() or path.resolve().parent != self.root.resolve():
             raise ValueError("请选择组合库中的普通文件。")
         with path.open("rb") as stream:
             return parse_module(stream.read(LIMIT + 1), path.name[:-len(SUFFIX)])

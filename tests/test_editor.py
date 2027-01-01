@@ -55,6 +55,9 @@ class EditorTests(unittest.TestCase):
         cls.browser = cls.enterClassContext(browser_session())
 
     def setUp(self):
+        studio = self.editor.studio
+        if studio is not None and studio.root is not None:
+            studio.dispatch(dict(action="close", session=studio.session, revision=studio.revision, discard=True))
         self.context = self.browser.new_context(viewport={"width": 1440, "height": 900})
         self.errors = []
         self.addCleanup(self.assertEqual, self.errors, [])

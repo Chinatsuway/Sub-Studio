@@ -21,7 +21,7 @@ from installation import BASE
 
 class CampaignOutputTests(unittest.TestCase):
     def setUp(self):
-        self.home = Path(self.enterContext(TemporaryDirectory()))
+        self.home = Path(self.enterContext(TemporaryDirectory())).resolve()
         self.desktop = self.home / "重定向的桌面"
         self.library = Library(self.home, self.home / "Projects", self.home / "Save/sub")
         self.output = CampaignOutput(self.library, "1.15.41.0", self.desktop)
