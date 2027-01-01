@@ -151,6 +151,27 @@ function drawMotion() {
   }, 110)
   draw()
 }
+let announceLighting = false
+const lightStatus = $('#light-status')
+function showLightStatus(busy) {
+  if (lightStatus.hidden === !busy) return
+  lightStatus.hidden = !busy
+  $('[data-action=lighting]').setAttribute('aria-busy', String(busy))
+}
+function setLighting(enabled) {
+  view.lighting = enabled
+  if (!enabled && view.lightMap?.pending) view.lightMap = null
+  announceLighting = enabled && !view.lightMap?.current(view)
+  showLightStatus(enabled && (announceLighting || !!view.lightMap?.pending))
+}
+view.onLightError = (error) => {
+  view.lightMap = null
+  setLighting(false)
+  if (view.selection.size === 1 && app.right === 'inspect') renderRight(true)
+  chrome()
+  draw()
+  toast('灯光预览失败：' + error.message, true)
+}
 function draw() {
   if (!frame)
     frame = requestAnimationFrame(() => {
@@ -159,8 +180,14 @@ function draw() {
       if (view.lighting) view.lightTime = performance.now() / 1000
       const flowing = view.analysis?.animated && !document.hidden && !reduceMotion.matches
       view.animationTime = flowing ? performance.now() / 1000 : 0
-      view.draw()
-      if ((flowing || (view.lighting && view.lightMap?.animated)) && !lightTimer) {
+      // Give the status one frame before the first batch. Never present a half-painted light map.
+      const announce = announceLighting && !view.lightMap?.current(view)
+      announceLighting = false
+      view.draw(announce ? 0 : lightStatus.hidden ? Infinity : 10)
+      const preparing = view.lighting && (announce || !!view.lightMap?.pending)
+      showLightStatus(preparing)
+      if (preparing) draw()
+      else if ((flowing || (view.lighting && view.lightMap?.animated)) && !lightTimer) {
         lightTimer = setTimeout(() => {
           lightTimer = null
           draw()
@@ -431,7 +458,7 @@ function agentFocus(state) {
   appliedFocus = state.focusSerial
   const { ids, rect, mode: targetMode } = state.focus
   tool('select')
-  if (state.focus.lighting != null) view.lighting = state.focus.lighting
+  if (state.focus.lighting != null) setLighting(state.focus.lighting)
   mode(targetMode === 'agent' && !agentWindow ? 'design' : targetMode in modes ? targetMode : 'design')
   if (state.focus.openDevices && ids.length && ids.every((n) => canOpenDevice(view.byId[n]))) {
     if (ids.length === 2) openDevicePair(app, view.byId[ids[0]], view.byId[ids[1]])
@@ -486,7 +513,7 @@ async function refresh(force = false, opts = {}) {
         !s.counts.Item && !s.counts.Structure && s.counts.Hull ? 'rooms' : agentWindow ? 'agent' : 'design'
       appliedFocus = 0
       lastMode = 'design'
-      if (s.document !== current?.document) view.lighting = false
+      if (s.document !== current?.document) setLighting(false)
     }
   }
   app.clearAnalysis?.()
@@ -812,8 +839,7 @@ async function action(a, el) {
     return
   }
   if (a === 'lighting') {
-    view.lighting = !view.lighting
-    view.dirty = true
+    setLighting(!view.lighting)
     if (view.selection.size === 1 && app.right === 'inspect') renderRight()
   }
   if (a === 'crossing') app.crossing = !app.crossing

@@ -675,6 +675,18 @@ main {
 #view-menu {
   left: 35px;
 }
+#light-status {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  padding: 5px 9px;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--ink);
+  background: var(--paper);
+  border-left: 3px solid var(--yellow);
+  pointer-events: none;
+}
 #view-menu [data-action='lighting'].active {
   color: #17181b;
   background: var(--yellow);

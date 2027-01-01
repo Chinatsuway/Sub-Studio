@@ -563,6 +563,87 @@ class EditorTests(unittest.TestCase):
             self.assertFalse(campaigns.pending)
         self.call("library", refresh=True, limit=1)
 
+    def hold_light_texture(self):
+        self.call("new", kind="Player", name="灯光准备", discard=True)
+        lamp, wall = self.add_entities(
+            {"op": "add", "identifier": "lamp", "x": -16, "y": 24, "as": "lamp"},
+            dict(
+                op="set", id="lamp", component="LightComponent",
+                attrs=dict(IsOn=True, Range=460, LightColor="255,0,0,255", Voltage=0, CastShadows=True),
+            ),
+            dict(op="add", kind="Structure", identifier="shella0deg", rect=[-200, -48, 400, 96]),
+        )
+        self.call("focus", ids=[], mode="clean", rect=[-300, 240, 600, 480], lighting=False)
+        p = self.page
+        p.evaluate("SubStudio.ready()")
+        key = p.evaluate("async () => (await (await fetch('/api/catalog')).json()).prefabs.lamp.lights[0].texture.texture")
+        url = self.url + "texture/" + key
+        held = []
+        p.route(url, held.append, times=1)
+        with p.expect_request(url):
+            p.locator('[data-action="lighting"]').click()
+        p.locator("#light-status").wait_for()
+        self.assertTrue(self.state()["layers"]["lighting"])
+        return held[0], wall
+
+    def test_light_preparation_cancel_and_wall_change(self):
+        p = self.page
+        route, wall = self.hold_light_texture()
+        revision = self.state()["revision"]
+        self.board.focus()
+        p.keyboard.press("i")
+        self.assertTrue(p.locator("#light-status").is_hidden())
+        self.assertFalse(self.state()["layers"]["lighting"])
+        self.assertEqual(self.state()["revision"], revision)
+        p.keyboard.press("i")
+        p.locator("#light-status").wait_for()
+        self.add_entities(dict(op="move", ids=[wall], dx=500, dy=0))
+        route.continue_()
+        p.locator("#light-status").wait_for(state="hidden")
+
+        def red_behind_wall():
+            p.evaluate("SubStudio.ready()")
+            return self.board.evaluate(
+                '''(canvas, [x,y]) => {
+                    const r = canvas.getBoundingClientRect()
+                    return canvas.getContext('2d').getImageData(
+                      (x-r.x)*canvas.width/r.width, (y-r.y)*canvas.height/r.height, 1, 1).data[0]
+                }''',
+                self.screen([0, -175]),
+            )
+
+        self.assertGreater(red_behind_wall(), 12)
+        self.call("undo")
+        self.assertLess(red_behind_wall(), 4)
+        p.keyboard.press("i")
+        p.keyboard.press("i")
+        self.assertLess(red_behind_wall(), 4)
+        self.assertTrue(p.locator("#light-status").is_hidden())
+
+    def test_light_preparation_does_not_cross_documents(self):
+        route, _ = self.hold_light_texture()
+        new = self.call("new", kind="Player", name="无灯光", discard=True)
+        route.continue_()
+        self.page.evaluate("SubStudio.ready()")
+        self.assertTrue(self.page.locator("#light-status").is_hidden())
+        self.assertFalse(self.state()["layers"]["lighting"])
+        self.assertEqual(self.state()["revision"], new["revision"])
+
+    def test_light_texture_failure_leaves_editable_unlit_scene(self):
+        p = self.page
+        route, wall = self.hold_light_texture()
+        revision = self.state()["revision"]
+        route.abort()
+        p.locator("#toast.error", has_text="灯光预览失败").wait_for()
+        self.assertFalse(self.state()["layers"]["lighting"])
+        self.assertTrue(p.locator("#light-status").is_hidden())
+        self.assertEqual(self.state()["revision"], revision)
+        self.add_entities(dict(op="move", ids=[wall], dx=10, dy=0))
+        self.assertEqual(self.inspect(wall)["rect"][0], -190)
+        p.locator('[data-action="lighting"]').click()
+        p.locator("#light-status").wait_for(state="hidden")
+        self.assertTrue(self.state()["layers"]["lighting"])
+
     def test_light_preview_edit_and_undo(self):
         p = self.page
         self.call("focus", ids=[204], mode="design")

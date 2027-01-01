@@ -125,10 +125,13 @@ function softVolume(g, path, part, view) {
   g.restore()
 }
 
-function paintLights(g, group, sources, time, view) {
+function paintLights(g, group, sources, time, view, start = 0, deadline = Infinity) {
   const zoom = view.zoom * view.ratio
   g.globalCompositeOperation = 'lighter'
-  for (const { light, volume, bulb, x, y, reach, id } of sources) {
+  let i = start
+  while (i < sources.length) {
+    if (deadline !== Infinity && performance.now() >= deadline) break
+    const { light, volume, bulb, x, y, reach, id } = sources[i++]
     g.globalAlpha = brightness(light, time)
     if (!g.globalAlpha) continue
     if (volume) {
@@ -139,6 +142,7 @@ function paintLights(g, group, sources, time, view) {
     if (bulb) view.art.drawPart(g, bulb, zoom)
   }
   g.globalAlpha = 1
+  return i
 }
 
 function hullAmbient(room) {
@@ -147,15 +151,48 @@ function hullAmbient(room) {
 }
 
 export class LightMap {
+  sameGeometry(view) {
+    return (
+      this.scene === view.scene &&
+      this.mode === view.mode &&
+      this.preview === view.preview &&
+      this.transformed === (view.draftScene ?? view.transformed) &&
+      this.hidden.length === view.hidden.size &&
+      this.hidden.every((key) => view.hidden.has(key))
+    )
+  }
+
+  current(view) {
+    return (
+      this.cx === view.cx &&
+      this.cy === view.cy &&
+      this.zoom === view.zoom &&
+      this.w === view.w &&
+      this.h === view.h &&
+      this.ratio === view.ratio &&
+      this.sameGeometry(view)
+    )
+  }
+
   rebuild(view, ships) {
-    const signature = [view.mode, ...view.hidden].join('/')
-    const preview = view.draftScene ?? view.transformed ?? view.preview
-    if (this.scene !== view.scene || this.signature !== signature || this.preview !== preview) {
+    if (!this.sameGeometry(view)) {
       this.scene = view.scene
-      this.signature = signature
-      this.preview = preview
+      this.mode = view.mode
+      this.preview = view.preview
+      this.transformed = view.draftScene ?? view.transformed
+      this.hidden = [...view.hidden]
       this.geometry = ships.map((ship) => shadowGeometry(ship.entities, view.prefabs, ship.byId))
     }
+    this.cx = view.cx
+    this.cy = view.cy
+    this.zoom = view.zoom
+    this.w = view.w
+    this.h = view.h
+    this.ratio = view.ratio
+    this.pending = true
+    this.textures = new Set()
+    this.groupIndex = 0
+    this.sourceIndex = 0
     this.animated = false
     this.dynamicBackground = false
     const [left, top, width, height] = view.rect
@@ -180,6 +217,8 @@ export class LightMap {
         if ((l.range < 1 || !l.color[3]) && l.alpha == null) continue
         const item = parts(source)
         if (!visible(item.volume) && !visible(item.bulb)) continue
+        if (item.volume) this.textures.add(item.volume.sprite.texture)
+        if (item.bulb) this.textures.add(item.bulb.sprite.texture)
         const varies =
           l.blinkFrequency > 0 ||
           (l.pulseFrequency > 0 && l.pulseAmount > 0) ||
@@ -194,20 +233,52 @@ export class LightMap {
     })
     const { width: w, height: h } = view.canvas
     this.map = surface(this.map, w, h)
-    this.fixed = this.animated && !this.dynamicBackground ? surface(this.fixed, w, h) : null
-    this.refresh(view)
+    this.fixed = this.animated ? surface(this.fixed, w, h) : null
   }
 
-  refresh(view) {
-    if (!this.dynamicBackground) this.paintScene(view, this.fixed || this.map)
-  }
-
-  paintScene(view, target) {
+  prepare(view, budget) {
+    if (!this.current(view)) this.rebuild(view, view.ships)
+    if (!this.pending) return
+    const target = this.fixed || this.map
     const g = target.getContext('2d')
+    if (this.textures) {
+      // Load all visible textures before spending time painting a partial map.
+      let waiting = false
+      for (const key of this.textures) {
+        if (view.art.image(key, false)) continue
+        if (!view.art.failed.has(key)) waiting = true
+        else if (view.onLightError) {
+          // A later explicit toggle should be able to request the failed texture again.
+          view.art.images.delete(key)
+          view.art.failed.delete(key)
+          throw Error('无法加载灯光贴图')
+        }
+      }
+      if (waiting) return
+      this.textures = null
+      // Animated backgrounds change behind hulls, not the static lights in front of them.
+      if (this.dynamicBackground) {
+        g.resetTransform()
+        g.clearRect(0, 0, target.width, target.height)
+      } else this.paintBackground(view, g)
+    }
+    const deadline = budget === Infinity ? Infinity : performance.now() + budget
+    while (this.groupIndex < this.groups.length) {
+      const group = this.groups[this.groupIndex]
+      this.transform(g, group, view)
+      this.sourceIndex = paintLights(g, group, group.foreground, view.lightTime, view, this.sourceIndex, deadline)
+      if (this.sourceIndex < group.foreground.length) return
+      this.sourceIndex = 0
+      this.groupIndex++
+    }
+    this.pending = false
+  }
+
+  paintBackground(view, g) {
     g.setTransform(1, 0, 0, 1, 0, 0)
     g.globalCompositeOperation = 'source-over'
     g.fillStyle = 'rgb(3 3 3)'
-    g.fillRect(0, 0, target.width, target.height)
+    g.fillRect(0, 0, g.canvas.width, g.canvas.height)
     for (const group of this.groups) {
       this.transform(g, group, view)
       paintLights(g, group, group.background, view.lightTime, view)
@@ -223,10 +294,6 @@ export class LightMap {
         g.fillRect(x, -y, w, h)
       }
     }
-    for (const group of this.groups) {
-      this.transform(g, group, view)
-      paintLights(g, group, group.foreground, view.lightTime, view)
-    }
   }
 
   transform(g, group, view) {
@@ -238,12 +305,10 @@ export class LightMap {
   apply(view, output) {
     const g = this.map.getContext('2d')
     if (this.animated) {
-      if (this.dynamicBackground) this.paintScene(view, this.map)
-      else {
-        g.setTransform(1, 0, 0, 1, 0, 0)
-        g.globalCompositeOperation = 'source-over'
-        g.drawImage(this.fixed, 0, 0)
-      }
+      if (this.dynamicBackground) this.paintBackground(view, g)
+      g.resetTransform()
+      g.globalCompositeOperation = this.dynamicBackground ? 'lighter' : 'source-over'
+      g.drawImage(this.fixed, 0, 0)
       for (const group of this.groups) {
         this.transform(g, group, view)
         paintLights(g, group, group.changing, view.lightTime, view)

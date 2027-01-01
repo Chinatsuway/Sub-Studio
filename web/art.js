@@ -793,13 +793,14 @@ export class Art {
     }
   }
 
-  image(key) {
+  image(key, notify = true) {
     const previous = this.images.get(key)
     if (previous) {
       previous.frame = this.frame
+      previous.notify ||= notify
       return previous.image
     }
-    const entry = { frame: this.frame }
+    const entry = { frame: this.frame, notify }
     this.images.set(key, entry)
     const image = new Image()
     const { promise, resolve } = Promise.withResolvers()
@@ -810,7 +811,7 @@ export class Art {
       if (this.images.get(key) !== entry) return
       if (loaded) entry.image = image
       else this.failed.add(key)
-      if (this.onLoad && !this.notifying) {
+      if (entry.notify && this.onLoad && !this.notifying) {
         this.notifying = true
         requestAnimationFrame(() => {
           this.notifying = false

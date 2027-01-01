@@ -151,7 +151,7 @@ export class View {
     this.availableMounts = null
     this.turretArc = null
     this.controlHandles = []
-    if (!this.lighting) this.lightMap = null
+    this.lightMap = null
     this.prefabs = catalog.prefabs
     this.byId = indexOf(scene.entities)
     this.rooms = scene.entities.filter((e) => e.kind === 'Hull')
@@ -512,16 +512,6 @@ export class View {
       this.paintShips(g)
     }
     g.restore()
-    if (this.lighting) {
-      this.lightMap ??= new LightMap()
-      this.lightMap.rebuild(this, this.ships)
-      if (!this.lightMap.animated && !this.transparent) this.lightMap.apply(this, g)
-    } else this.lightMap = null
-    if (!this.wiring && ['wires', 'rooms', 'paths'].includes(this.mode)) {
-      g.fillStyle = '#03090f69'
-      g.fillRect(0, 0, this.w, this.h)
-    }
-    this.analysis?.background?.(g, this)
     this.dirty = false
   }
   overlays(g) {
@@ -820,7 +810,14 @@ export class View {
     }
     g.restore()
   }
-  draw() {
+  shade(g) {
+    if (!this.wiring && ['wires', 'rooms', 'paths'].includes(this.mode)) {
+      g.fillStyle = '#03090f69'
+      g.fillRect(0, 0, this.w, this.h)
+    }
+    this.analysis?.background?.(g, this)
+  }
+  draw(lightBudget = Infinity) {
     if (!this.scene || !this.w || !this.h) return
     const g = this.ctx
     if (this.dirty) {
@@ -839,8 +836,22 @@ export class View {
       g.clearRect(0, 0, this.canvas.width, this.canvas.height)
       g.drawImage(this.base, 0, 0)
     }
-    if (this.lightMap && (this.lightMap.animated || this.transparent)) this.lightMap.apply(this, g)
+    // Keep the cached artwork unlit so toggling the preview never repaints the ship.
     g.setTransform(this.ratio, 0, 0, this.ratio, 0, 0)
+    const map = this.lighting && lightBudget ? (this.lightMap ??= new LightMap()) : null
+    if (map) {
+      try {
+        if (!this.ships[0].lights) this.ships = this.compose()
+        map.prepare(this, lightBudget)
+        if (map.animated || this.transparent) this.shade(g)
+        if (!map.pending) map.apply(this, g)
+      } catch (error) {
+        if (!this.onLightError) throw error
+        this.onLightError(error)
+        return
+      }
+    }
+    if (!map || (!map.animated && !this.transparent)) this.shade(g)
     this.labels = []
     this.turretArc = null
     this.controlHandles = []
