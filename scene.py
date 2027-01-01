@@ -211,7 +211,7 @@ def components(element, catalog, full=False):
                 catalog.texts.get(label.strip().lower(), label.strip())
                 for label in _get(child, "Labels").split(",")
             ]
-        if element.tag == "Item" and (name in INSTRUMENTS or full):
+        if element.tag == "Item" and (name in INSTRUMENTS or name == "itemlabel" or full):
             if prefab is None:
                 key = catalog.key("Item", _get(element, "identifier"))
                 prefab = getattr(catalog, "definitions", {}).get(key, ())
@@ -235,7 +235,11 @@ def components(element, catalog, full=False):
             }
             row["effective"] = light_values(values)
         elif name == "itemlabel":
-            values = {k.lower(): v for k, v in child.attrib.items()}
+            values = {k.lower(): v for k, v in row.get("defaults", {}).items()}
+            values.update((k.lower(), v) for k, v in child.attrib.items())
+            values.update((k.lower(), v) for k, v in row.get("loaded", {}).items())
+            row["effective"] = values
+            row.pop("defaults", None)
             text = values.get("text", "")
             if values.get("ignorelocalization", "false").lower() != "true":
                 row["displayText"] = catalog.texts.get(text.lower(), text)

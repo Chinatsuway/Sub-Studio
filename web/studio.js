@@ -178,14 +178,17 @@ function draw() {
       frame = 0
       if (!view.scene?.hasDocument) return
       if (view.lighting) view.lightTime = performance.now() / 1000
-      const flowing = view.analysis?.animated && !document.hidden && !reduceMotion.matches
-      view.animationTime = flowing ? performance.now() / 1000 : 0
+      const motion = !document.hidden && !reduceMotion.matches
+      if (motion !== (view.textTime != null)) view.refine = true
+      view.textTime = motion ? performance.now() / 1000 : null
+      view.animationTime = view.textTime ?? 0
       // Give the status one frame before the first batch. Never present a half-painted light map.
       const announce = announceLighting && !view.lightMap?.current(view)
       announceLighting = false
       view.draw(announce ? 0 : lightStatus.hidden ? Infinity : 10)
       const preparing = view.lighting && (announce || !!view.lightMap?.pending)
       showLightStatus(preparing)
+      const flowing = motion && (view.analysis?.animated || (!view.navigating && view.scrolling))
       if (preparing) draw()
       else if ((flowing || (view.lighting && view.lightMap?.animated)) && !lightTimer) {
         lightTimer = setTimeout(() => {

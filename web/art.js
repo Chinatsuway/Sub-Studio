@@ -528,8 +528,9 @@ function parts(e, p, prefabs, contentsById, lights) {
     }
   }
 
-  const label = e.components?.find((c) => c.name === 'ItemLabel')
-  if (label?.attrs.Text || label?.displayText) {
+  const label = e.components?.find((c) => c.name.toLowerCase() === 'itemlabel')
+  const text = label?.displayText ?? label?.effective?.text
+  if (text) {
     const part = shape(
       null,
       cx,
@@ -539,13 +540,13 @@ function parts(e, p, prefabs, contentsById, lights) {
       0,
       false,
       false,
-      color(label.attrs.TextColor, [0, 0, 0, 255]),
+      color(label.effective.textcolor, [0, 0, 0, 255]),
       depth - 0.0001,
       group,
       tie
     )
-    part.label = label.attrs
-    part.text = label.displayText ?? label.attrs.Text
+    part.label = label.effective
+    part.text = text
     part.scale = scale
     out.push(part)
   }
@@ -602,17 +603,17 @@ function parts(e, p, prefabs, contentsById, lights) {
   return out
 }
 
-function drawLabel(ctx, part) {
+function drawLabel(ctx, part, time) {
   const a = part.label
-  const [left, top, right, bottom] = (a.Padding || '0,0,0,0').split(',').map((n) => n * part.scale)
+  const [left, top, right, bottom] = (a.padding || '0,0,0,0').split(',').map((n) => n * part.scale)
   const width = part.width - left - right
   const height = part.height - top - bottom
-  const size = Number(a.TextScale ?? 1) * 12
+  const size = Number(a.textscale ?? 1) * 12
   if (!(width > 0 && height > 0 && size > 0)) return
   const x = part.left + left,
     y = part.top + top
   const value = part.text
-  const scrolling = flag(a.Scrollable)
+  const scrolling = flag(a.scrollable)
   ctx.font = size + 'px "Segoe UI", "Microsoft YaHei UI", sans-serif'
   ctx.textAlign = scrolling ? 'left' : 'center'
   ctx.textBaseline = 'middle'
@@ -621,7 +622,20 @@ function drawLabel(ctx, part) {
   ctx.rect(x, y, width, height)
   ctx.clip()
   if (scrolling) {
-    ctx.fillText(value, x, y + height / 2)
+    const speed = Number(a.scrollspeed ?? 20)
+    let offset = 0
+    if (time != null && speed && Number.isFinite(speed)) {
+      if (part.period == null) {
+        const length = ctx.measureText(value).width
+        const space = ctx.measureText(' ').width
+        part.period = length > width && space ? length + Math.ceil(width / space) * space : 0
+      }
+      if (part.period) {
+        part.start ??= time
+        offset = mod((time - part.start) * speed + width, part.period) - width
+      }
+    }
+    ctx.fillText(value, x - offset, y + height / 2)
   } else {
     const lines = []
     for (const text of value.split(/\r?\n/)) {
@@ -845,7 +859,7 @@ export class Art {
     return tile
   }
 
-  drawPart(ctx, part, zoom = 1) {
+  drawPart(ctx, part, zoom = 1, time) {
     const { sprite, tint, angle, flipX, flipY, width, height } = part
     if (!(width > 0 && height > 0 && tint[3] > 0)) return
     const image = sprite && this.image(sprite.texture)
@@ -853,7 +867,7 @@ export class Art {
     ctx.save()
     ctx.globalAlpha *= Math.min(1, tint[3] / 255)
     if (part.label) {
-      drawLabel(ctx, part)
+      drawLabel(ctx, part, time)
       ctx.restore()
       return
     }
@@ -911,7 +925,7 @@ export class Art {
     return list.sort(compare)
   }
 
-  paint(ctx, list, wireScale) {
+  paint(ctx, list, wireScale, time, regions) {
     this.beginFrame()
     const { a, b, c, d, e, f } = ctx.getTransform()
     const aligned = a > 0 && d > 0 && !b && !c
@@ -925,7 +939,12 @@ export class Art {
           part.top * d + f > ctx.canvas.height)
       )
         continue
-      this.drawPart(ctx, part, a)
+      this.drawPart(ctx, part, a, time)
+      if (regions && part.period) {
+        const left = Math.floor(part.left * a + e)
+        const top = Math.floor(part.top * d + f)
+        regions.push([left, top, Math.ceil(part.right * a + e) - left, Math.ceil(part.bottom * d + f) - top])
+      }
     }
   }
 

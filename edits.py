@@ -494,7 +494,8 @@ _EDITABLE = {
     ),
     "colorcomponent": dict(UseHSV="false"),
     "itemlabel": dict(
-        Text="", IgnoreLocalization="false", TextColor="0,0,0,255", TextScale="1", Scrollable="false"
+        Text="", IgnoreLocalization="false", TextColor="0,0,0,255", TextScale="1", Scrollable="false",
+        ScrollSpeed="20",
     ),
     "terminal": dict(WelcomeMessage="", TextColor="50,205,50,255", LineStartSymbol="> ", Readonly="false"),
     "lightcomponent": dict(

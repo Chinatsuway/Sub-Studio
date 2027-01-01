@@ -115,6 +115,8 @@ function textureSheet(art, regions, limit) {
         flipY: false,
         cx: part.width / 2,
         cy: part.height / 2,
+        left: 0,
+        top: 0,
         tint: [255, 255, 255, 255],
       })
       g.restore()

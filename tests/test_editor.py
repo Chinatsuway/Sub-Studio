@@ -746,6 +746,81 @@ class EditorTests(unittest.TestCase):
         self.call("focus", ids=[ids[0]], mode="design")
         self.assertNotIn(warning, p.locator(".inspected").inner_text())
 
+    def test_display_scroll_clipping_wrap_and_idle(self):
+        p = self.page
+        self.call("new", kind="Player", name="滚动", discard=True)
+        text = "潜艇电力 ABCDEFGHIJKLMNOP 末尾"
+        display, = self.add_entities(
+            {"op": "add", "identifier": "textdisplay", "x": 0, "y": 0, "as": "lcd"},
+            dict(op="set", id="lcd", component="ItemLabel", attrs=dict(Text=text, ScrollSpeed=80)),
+        )
+        self.call("focus", ids=[display], mode="design", rect=[-40, 50, 150, 100])
+        field = p.locator('[data-component="ItemLabel"][data-field="Text"]')
+        field.wait_for(state="attached")
+        self.assertEqual(field.input_value(), text)
+        self.call("focus", ids=[], mode="clean", rect=[-40, 50, 150, 100])
+        p.evaluate("SubStudio.ready()")
+        p.evaluate("""async () => {
+            const {View} = await import('./view.js')
+            const draw = View.prototype.draw
+            window.framesDrawn = 0
+            View.prototype.draw = function(...args) {
+              window.framesDrawn++
+              return draw.apply(this, args)
+            }
+        }""")
+        first = self.board.evaluate("c => c.toDataURL()")
+        p.wait_for_function("() => framesDrawn >= 4")
+        self.assertNotEqual(first, self.board.evaluate("c => c.toDataURL()"))
+        p.emulate_media(reduced_motion="reduce")
+
+        def idle():
+            p.evaluate("SubStudio.ready()")
+            p.wait_for_timeout(150)
+            count = p.evaluate("framesDrawn")
+            p.wait_for_timeout(200)
+            self.assertEqual(p.evaluate("framesDrawn"), count)
+
+        idle()
+        p.emulate_media(reduced_motion="no-preference")
+        p.wait_for_function("n => framesDrawn > n + 2", arg=p.evaluate("framesDrawn"))
+        self.call("focus", ids=[], mode="clean", rect=[300, 300, 100, 100])
+        idle()
+        self.call("focus", ids=[], mode="clean", rect=[-40, 50, 150, 100])
+        for attrs in (dict(Text="好"), dict(Text=""), dict(Text=text, Scrollable=False)):
+            self.add_entities(dict(op="set", id=display, component="ItemLabel", attrs=attrs))
+            idle()
+
+        # Compare the first and last glyphs and a full period at deterministic playback times.
+        result = p.evaluate("""async text => {
+            const {Art} = await import('./art.js')
+            const art = new Art()
+            const canvas = document.createElement('canvas')
+            const g = canvas.getContext('2d')
+            const part = {label:{scrollable:'true', scrollspeed:80, padding:'10,2,10,2'},
+              left:0, top:0, width:76, height:24, scale:1, text, tint:[255,255,255,255]}
+            const paint = t => {
+              g.clearRect(0,0,300,150)
+              art.drawPart(g, part, 1, t)
+              return canvas.toDataURL()
+            }
+            const start = paint(0)
+            g.font = '12px "Segoe UI", "Microsoft YaHei UI", sans-serif'
+            const length = g.measureText(text).width, space = g.measureText(' ').width
+            const end = paint((length-50)/80)
+            const outside = g.getImageData(66,0,100,24).data.some(Boolean) ||
+                            g.getImageData(0,0,10,24).data.some(Boolean)
+            const blank = paint(length/80)
+            g.clearRect(0,0,300,150)
+            const empty = canvas.toDataURL()
+            return [start !== end, end !== empty, !outside, blank === empty,
+              start === paint((length+Math.ceil(56/space)*space)/80)]
+        }""", text)
+        self.assertEqual(result, [True] * 5)
+        opts = dict(mode="clean", width=480, height=320, rect=[-40, 50, 150, 100])
+        self.add_entities(dict(op="set", id=display, component="ItemLabel", attrs=dict(Scrollable=True)))
+        self.assertEqual(self.call("snapshot", **opts)["png"], self.call("snapshot", **opts)["png"])
+
     def test_export_png_from_preview(self):
         page = self.page
         page.locator('[data-action="export"]').click()

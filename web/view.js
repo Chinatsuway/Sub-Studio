@@ -434,11 +434,11 @@ export class View {
     ships.push(group(display, scene.byId ?? this.byId, [0, 0]))
     return ships
   }
-  paintShips(g) {
-    for (const { parts, pos: [x, y] } of this.ships) {
+  paintShips(g, ships = this.ships, regions) {
+    for (const { parts, pos: [x, y] } of ships) {
       g.save()
       g.translate(x, -y)
-      this.art.paint(g, parts, this.zoom * this.ratio)
+      this.art.paint(g, parts, this.zoom * this.ratio, this.navigating ? null : this.textTime, regions)
       g.restore()
     }
   }
@@ -499,7 +499,7 @@ export class View {
     const height = layer.height * zoom
     g.drawImage(layer.image, x - width / 2, y - height / 2, width, height)
   }
-  artwork(g) {
+  artwork(g, ships = this.ships, regions) {
     g.setTransform(this.ratio, 0, 0, this.ratio, 0, 0)
     g.clearRect(0, 0, this.w, this.h)
     this.background(g)
@@ -509,10 +509,29 @@ export class View {
       g.translate(...this.screen(0, 0))
       g.scale(this.zoom, this.zoom)
       g.imageSmoothingQuality = this.zoom < 1 ? 'high' : 'low'
-      this.paintShips(g)
+      this.paintShips(g, ships, regions)
     }
     g.restore()
     this.dirty = false
+  }
+  cacheArtwork() {
+    const regions = this.textTime != null ? [] : null
+    this.artwork(this.base.getContext('2d'), this.ships, regions)
+    this.scrolling = null
+    if (!regions?.length) return
+    // Replay only sprites touching a display, in depth order including anything covering it.
+    const ships = this.ships.map(({ parts, pos }) => {
+      const [x, y] = this.screen(...pos)
+      const scale = this.zoom * this.ratio
+      const visible = parts.filter((p) =>
+        regions.some(([l, t, w, h]) =>
+          p.right * scale + x * this.ratio >= l && p.left * scale + x * this.ratio <= l + w &&
+          p.bottom * scale + y * this.ratio >= t && p.top * scale + y * this.ratio <= t + h
+        )
+      )
+      return { parts: visible, pos }
+    })
+    this.scrolling = { regions, ships }
   }
   overlays(g) {
     if (!this.wiring && !this.shown.size && !['rooms', 'paths', 'wires'].includes(this.mode)) return
@@ -828,8 +847,17 @@ export class View {
       this.artwork(g)
     } else {
       if (this.dirty || this.refine) {
-        this.artwork(this.base.getContext('2d'))
+        this.cacheArtwork()
         this.batch?.prepare(this)
+      } else if (this.scrolling) {
+        const base = this.base.getContext('2d')
+        base.save()
+        base.resetTransform()
+        base.beginPath()
+        for (const rect of this.scrolling.regions) base.rect(...rect)
+        base.clip()
+        this.artwork(base, this.scrolling.ships)
+        base.restore()
       }
       this.refine = false
       g.setTransform(1, 0, 0, 1, 0, 0)
