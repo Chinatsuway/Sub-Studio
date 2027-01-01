@@ -303,6 +303,85 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(occupants(self.call("scene")), [3])
         self.assertEqual(self.call("inspect", id=1)["items"][0]["occupants"], [3])
 
+    def test_history_isolates_nested_edits_and_reindexed_survivors(self):
+        root = new_design("主艇", "Player", "1.0", "Vanilla")
+        root.append(ET.Comment("保留"))
+        root.append(ET.ProcessingInstruction("owner", "custom"))
+        ET.SubElement(root, "Hull", ID="1", rect="0,100,100,100")
+        item = ET.SubElement(root, "Item", ID="2", identifier="pump", rect="10,90,20,20", linked="1")
+        ET.SubElement(item, "Pump", MaxFlow="80")
+        ET.SubElement(root, "Hull", ID="3", rect="100,100,100,100")
+        self.call("import", data=base64.b64encode(encode(root)).decode(), discard=True)
+        original = ET.tostring(self.editor.root)
+        ops = [
+            dict(op="remove", id=1),
+            dict(op="move", id=3, dx=16, dy=0),
+            dict(op="set", id=2, component="Pump", attrs={"MaxFlow": 120}),
+            dict(op="meta", attrs={"description": "修改"}),
+        ]
+        self.call("scene", operations=ops)
+        self.assertEqual(ET.tostring(self.editor.root), original)
+        with self.assertRaises(ValueError):
+            self.call("edit", operations=[*ops, dict(op="remove", id=999)], dryRun=False)
+        self.assertEqual(ET.tostring(self.editor.root), original)
+        self.call("edit", operations=ops, dryRun=False)
+        edited = [ET.tostring(child) for child in self.editor.root]
+        self.assertEqual(self.editor.root.find("Hull").get("rect"), "116,100,100,100")
+        self.assertIsNone(self.editor.root.find("Item").get("linked"))
+        self.assertEqual(self.editor.root.find("Item/Pump").get("MaxFlow"), "120")
+        self.call("undo")
+        self.assertEqual(ET.tostring(self.editor.root), original)
+        self.call("redo")
+        self.assertEqual([ET.tostring(child) for child in self.editor.root], edited)
+        self.assertEqual(self.editor.root.get("description"), "修改")
+        self.assertEqual(self.editor.root.get("dimensions"), "216,100")
+
+    def test_history_across_bulk_edit_save_and_branch(self):
+        root = new_design("主艇", "Player", "1.0", "Vanilla")
+        ids = list(range(1, 101))
+        for n in ids:
+            ET.SubElement(root, "WayPoint", ID=str(n), x=str(n), y="0", spawn="Path")
+        self.call("import", data=base64.b64encode(encode(root)).decode(), discard=True)
+
+        def move(targets, dx):
+            self.call("edit", operations=[dict(op="move", ids=targets, dx=dx, dy=0)], dryRun=False)
+
+        move([1], 10)
+        move(ids, 100)
+        self.call("save", name="副本")
+        move([2], 20)
+        self.assertFalse(self.call("undo")["dirty"])
+        self.assertEqual(self.call("undo")["mainName"], "副本")
+        self.assertEqual([e.get("x") for e in self.editor.root[:2]], ["11", "2"])
+        self.assertFalse(self.call("redo")["dirty"])
+        self.assertEqual([e.get("x") for e in self.editor.root[:2]], ["111", "102"])
+        move([1], -10)
+        self.assertFalse(self.call("status")["canRedo"])
+        self.call("undo")
+        self.call("undo")
+        self.call("undo")
+        self.assertEqual([e.get("x") for e in self.editor.root[:2]], ["1", "2"])
+
+    def test_linked_edits_and_export_do_not_change_previous_ship_dimensions(self):
+        root = new_design("主艇", "Player", "1.0", "Vanilla")
+        child = ET.SubElement(root, "LinkedSubmarine", name="附艇", dimensions="50,50")
+        ET.SubElement(child, "Hull", ID="1", rect="0,0,50,50")
+        self.call("import", data=base64.b64encode(encode(root)).decode(), discard=True)
+        self.call("scope", scope=0)
+        resize = dict(op="set", id=1, attrs={"rect": [0, 0, 80, 50]})
+        self.call("edit", operations=[resize], dryRun=False)
+        self.call("scope", scope=-1)
+        self.call("edit", operations=[dict(op="meta", attrs={"description": "主艇修改"})], dryRun=False)
+        exported = decode(self.call("export", name="导出副本"))
+        self.assertEqual(exported.find("LinkedSubmarine").get("dimensions"), "80,50")
+        self.assertEqual(self.editor.root.find("LinkedSubmarine").get("dimensions"), "50,50")
+        self.assertEqual(self.call("undo")["scope"], -1)
+        self.assertEqual(self.call("undo")["scope"], 0)
+        self.assertEqual(self.call("scene")["meta"]["dimensions"], "50,50")
+        self.assertEqual(self.call("redo")["scope"], -1)
+        self.assertEqual(self.editor.root.find("LinkedSubmarine").get("dimensions"), "80,50")
+        self.assertEqual(self.editor.root.get("name"), "主艇")
+
     def test_generation_in_empty_linked_sub_leaves_main_packages_unchanged(self):
         root = new_design("主艇", "Player", "1.0", "Vanilla")
         ET.SubElement(root, "LinkedSubmarine", name="附艇", dimensions="0,0", requiredcontentpackages="Vanilla, Extra")

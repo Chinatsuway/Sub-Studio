@@ -759,7 +759,7 @@ def _route(batch, scene, graph, plan, fixed, warnings):
         if not nodes or len(nodes) > 255:
             warnings.append(f"电线 #{wid} 没有可用的绕行路径，保留原折点。")
         elif current != nodes:
-            edits._write_nodes(wire, nodes)
+            edits._write_nodes(edits._child(batch._writable(wid), "wire"), nodes)
             batch.changed.add(wid)
             updated.append(wid)
     return updated

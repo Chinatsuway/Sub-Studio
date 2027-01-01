@@ -189,6 +189,31 @@ class SurveyTests(unittest.TestCase):
             self.assertEqual(s.scene.checks, fresh.checks)
             self.assertEqual(s.scene.inspect(328, depth=2), fresh.inspect(328, depth=2))
 
+    def test_wire_history_does_not_share_mutable_endpoints(self):
+        s = self.studio
+        root = self.boat("Dugong").root
+        for link in root.findall(".//ConnectionPanel/*/link[@w='594']"):
+            link.attrib.pop("i", None)
+        s._open(root, None, "import")
+
+        def call(action, **args):
+            return s.dispatch(dict(action=action, session=s.session, revision=s.revision, **args))
+
+        before = deepcopy(s.scene.data())
+        ops = [
+            {"op": "rewire", "id": 594, "from": [328, "power"], "to": [323, "power"]},
+            dict(op="move", ids=[274], dx=16, dy=0),
+        ]
+        call("scene", operations=ops)
+        self.assertEqual(s.scene.data(), before)
+        call("edit", operations=ops, dryRun=False)
+        after = deepcopy(s.scene.data())
+        self.assertEqual({end["id"] for end in s.scene.get(594)["endpoints"]}, {323, 274})
+        call("undo")
+        self.assertEqual(s.scene.data(), before)
+        call("redo")
+        self.assertEqual(s.scene.data(), after)
+
     def test_preview_reports_implicit_changes_and_cascade(self):
         s = self.studio
         s._open(deepcopy(self.boat("Dugong").root), None, "import")

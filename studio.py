@@ -51,7 +51,7 @@ class Conflict(ValueError):
 
 @dataclass
 class Entry:
-    xml: bytes
+    xml: ET.Element | bytes
     identity: str
     scope: int
     label: str
@@ -65,6 +65,16 @@ class Selection:
     data: edits.Clipboard
     skins: dict
     info: dict
+
+
+def _fork(root):
+    # Ship metadata (including linked dimensions) is writable; entity subtrees are shared until edited.
+    draft = copy.copy(root)
+    draft.attrib = root.attrib.copy()
+    for i, child in enumerate(root):
+        if child.tag == "LinkedSubmarine":
+            draft[i] = _fork(child)
+    return draft
 
 
 class Studio:
@@ -280,9 +290,9 @@ class Studio:
             self._open(None)
         return self.status()
 
-    def _capture(self, label, rename, name_only):
+    def _capture(self, label, rename, name_only, *, compact=False):
         return Entry(
-            zlib.compress(ET.tostring(self.root, encoding="utf-8"), 1),
+            zlib.compress(ET.tostring(self.root, encoding="utf-8"), 1) if compact else self.root,
             self.identity,
             self.scope,
             label,
@@ -296,12 +306,13 @@ class Studio:
         if not src:
             raise ValueError("没有可以撤销的修改。" if undo else "没有可以重做的修改。")
         entry = src[-1]
-        root = parse_xml(zlib.decompress(entry.xml))
+        compact = isinstance(entry.xml, bytes)
+        root = parse_xml(zlib.decompress(entry.xml)) if compact else _fork(entry.xml)
         if not entry.rename and self.root.get("name") is not None:
             root.set("name", self.root.get("name"))
         self._sync_dimensions(root)
         scene = self._scene(root, entry.scope)
-        dst.append(self._capture(entry.label, entry.rename, entry.name_only))
+        dst.append(self._capture(entry.label, entry.rename, entry.name_only, compact=compact))
         src.pop()
         self.purchase = entry.purchase
         self._set_scene(root, scene, entry.scope)
@@ -329,10 +340,10 @@ class Studio:
             if any("clipboard" in op and op["clipboard"] != clip.info["token"] for op in pastes):
                 raise Conflict("剪贴板已更新，请核对复制内容后重新粘贴。")
             catalog, textures = self.textures.with_imports(self.catalog, clip.skins)
-        root = copy.deepcopy(self.root)
+        root = _fork(self.root)
         target = self._scope(root, self.scope)
         prior_packages = target.get("requiredcontentpackages", "")
-        result = edits.apply(target, catalog, operations, clipboard=clip.data if clip else None)
+        result = edits.apply(target, catalog, operations, clipboard=clip.data if clip else None, copy_on_write=True)
         if self.scope >= 0 and target.get("requiredcontentpackages", "") != prior_packages:
             packages = [p.strip() for p in root.get("requiredcontentpackages", "").split(",") if p.strip()]
             known = {p.strip().casefold() for p in (*packages, *prior_packages.split(","))}
@@ -373,7 +384,9 @@ class Studio:
             name_only = (
                 rename and len(result["changes"]) == 1 and not (result["created"] or result["deleted"])
             )
-            self.undo_list.append(self._capture(label, rename, name_only))
+            # Bulk operations share little XML; don't retain up to 60 nearly complete trees.
+            affected = len(result["changed"]) + len(result["created"]) + len(result["deleted"])
+            self.undo_list.append(self._capture(label, rename, name_only, compact=affected >= 64))
             if catalog is not self.catalog:
                 self.catalog, self.textures = catalog, textures
                 self.catalog_revision += 1
@@ -394,7 +407,7 @@ class Studio:
         return result, next_scene, textures
 
     def _configured(self, args):
-        root = copy.deepcopy(self.root)
+        root = _fork(self.root)
         module = kind_of(root) == "OutpostModule"
         purchase = self.purchase if module else None
         if "ship" in args:

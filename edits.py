@@ -1361,13 +1361,16 @@ class Clipboard:
 
 
 class _Batch:
-    def __init__(self, root, catalog, clipboard=None):
+    def __init__(self, root, catalog, clipboard=None, *, copy_on_write=False):
         self.root = root
         self.catalog = catalog
         self.clipboard = clipboard
         self.pasted = []
         self.entities = {}
-        for e in root:
+        self._shared = {}
+        for i, e in enumerate(root):
+            if copy_on_write:
+                self._shared[e] = i
             if raw := _get(e, "ID"):
                 n = int(raw)
                 if n in self.entities:
@@ -1392,6 +1395,20 @@ class _Batch:
         self.generation = None
         self.arrangements = []
         self.circuit_layouts = []
+
+    def _detach(self, element):
+        index = self._shared.pop(element, None)
+        if index is None:
+            return element
+        clone = deepcopy(element)
+        self.root[index] = clone
+        if raw := _get(clone, "ID"):
+            self.entities[int(raw)] = clone
+        return clone
+
+    def _writable(self, n):
+        # All edits of existing entities, including nested components, must use the draft's copy.
+        return self._detach(self.entities[n])
 
     def _allocate(self):
         for _ in range(MAX_ID):
@@ -1587,7 +1604,7 @@ class _Batch:
                 point = nodes[-1 if end else 0]
                 point[0] += dx
                 point[1] += dy
-            _write_nodes(wire, nodes)
+            _write_nodes(_child(self._writable(wid), "wire"), nodes)
             self.changed.add(wid)
 
     def move(self, op):
@@ -1595,7 +1612,7 @@ class _Batch:
         moved = set(self._expand(self._selection(op)))
         self._shift_wires(moved, dx, dy)
         for n in moved:
-            _translate(self.entities[n], dx, dy)
+            _translate(self._writable(n), dx, dy)
             self.changed.add(n)
 
     def _instance(self, e, name, index=0):
@@ -1687,7 +1704,7 @@ class _Batch:
                 self.set(dict(fields, id=target), move_dependents=move_dependents)
             return
         n = self._resolve(op["id"])
-        e = self.entities[n]
+        e = self._writable(n)
         definition = _definition(e, self.catalog) if e.tag in {"Item", "Structure"} else None
         if "component" in op:
             index = _integer(op.get("index", 0), "组件下标")
@@ -1739,10 +1756,10 @@ class _Batch:
                 if (x, y) != (nx, ny):
                     self.move({"ids": [n], "dx": nx - x, "dy": ny - y})
                 if gap is not None and old[2:] != new[2:]:
-                    _attrs(self.entities[gap], {"rect": new})
+                    _attrs(self._writable(gap), {"rect": new})
                     self.changed.add(gap)
             if gap is not None and _get(e, "Layer") != _get(proposed, "Layer"):
-                _set(self.entities[gap], "Layer", _get(proposed, "Layer"))
+                _set(self._writable(gap), "Layer", _get(proposed, "Layer"))
                 self.changed.add(gap)
             e.attrib.update(proposed.attrib)
         if sync and e.tag == "Item":
@@ -1758,7 +1775,7 @@ class _Batch:
 
     def skin(self, op):
         n = self._resolve(op["id"])
-        entity = self.entities[n]
+        entity = self._writable(n)
         if entity.tag not in ("Item", "Structure"):
             raise ValueError("只有物品和结构可更换贴图")
         old_key = self.catalog.key(entity.tag, _get(entity, "identifier"))
@@ -1801,7 +1818,7 @@ class _Batch:
         return n, index, pin
 
     def _saved_pin(self, n, index):
-        e = self.entities[n]
+        e = self._writable(n)
         panel = self._instance(e, "ConnectionPanel")
         saved = _children(panel, "input", "output")
         if index >= len(saved):
@@ -1850,7 +1867,7 @@ class _Batch:
         if any(n in parents for n in (wire, a, b)):
             raise ValueError("请先从容器中取出设备和电线再接线")
 
-        panel = _child(self.entities[a], "connectionpanel")
+        panel = _child(self._writable(a), "connectionpanel")
         old = _children(panel, "input", "output")[start]
         moving = _children(old, "link")[source["wires"].index(wire)]
         other, fixed = None, None
@@ -1890,9 +1907,13 @@ class _Batch:
             nodes[-1 if index else 0] = point
             if len(nodes) == 2 and nodes[0] == nodes[1]:
                 nodes.pop()
-            _write_nodes(_child(element, "wire"), nodes)
+            _write_nodes(_child(self._writable(wire), "wire"), nodes)
             self.changed.add(wire)
         if other is not None and not opposite:
+            panel = _child(self._writable(fixed), "connectionpanel")
+            other = next(
+                link for _, link in _panel_links(panel) if link is not moving and int(_get(link, "w", 0)) == wire
+            )
             _set(other, "i", 1 - index)
             self.changed.add(fixed)
         _set(moving, "i", index)
@@ -1905,7 +1926,7 @@ class _Batch:
         if not any(k in op for k in ("nodes","via","attrs","wireAttrs")):
             raise ValueError("请指定电线节点、折点或线路属性")
         for n in self._selection(op):
-            element = self.entities[n]
+            element = self._writable(n)
             wire = _child(element, "wire")
             if wire is None:
                 raise ValueError(f"#{n} 不是电线")
@@ -1941,7 +1962,7 @@ class _Batch:
             else:
                 raise ValueError("路径点可关联其他路径点、梯子或间隙")
             if not remove or _get(ea, field) == str(b):
-                _set(ea, field, None if remove else b)
+                _set(self._writable(a), field, None if remove else b)
                 self.changed.add(a)
             return
         if ea.tag == eb.tag and ea.tag in {"WayPoint", "Hull", "Item"}:
@@ -1959,7 +1980,7 @@ class _Batch:
                 targets.append(dst)
             else:
                 continue
-            _write_links(e, targets)
+            _write_links(self._writable(src), targets)
             self.changed.add(src)
 
     def _parents(self):
@@ -2042,7 +2063,7 @@ class _Batch:
 
     def _put(self, place, children):
         dest = place["container"]
-        container = self.entities[dest]
+        container = self._writable(dest)
         target = self._instance(container, "ItemContainer", place["index"])
         slots = _slots(target)
         slots.extend([] for _ in range(place["capacity"] - len(slots)))
@@ -2050,7 +2071,7 @@ class _Batch:
         _write_slots(target, slots)
         self.changed.add(dest)
         for child in children:
-            holdable = _child(self.entities[child], "holdable")
+            holdable = _child(self._writable(child), "holdable")
             if _get(holdable, "attached").lower() == "true":
                 _set(holdable, "Attached", "false")
         x, y = _center(effective_rect(self.entities[children[0]], self.catalog))
@@ -2079,7 +2100,7 @@ class _Batch:
             if not place["remaining"]:
                 raise ValueError(f"第 {place['slot'] + 1} 个槽位的物品已达到堆叠上限 {place['limit']}")
         if owner is not None:
-            for source in _children(self.entities[owner], "itemcontainer"):
+            for source in _children(self._writable(owner), "itemcontainer"):
                 slots = _slots(source)
                 if any(child in stack for stack in slots):
                     _write_slots(source, [[v for v in stack if v != child] for stack in slots])
@@ -2114,7 +2135,21 @@ class _Batch:
         def keep(ref):
             return None if ref in targets else ref
 
-        for e in self.root:
+        def probe(ref):
+            nonlocal affected
+            if ref in targets:
+                affected = True
+            return ref
+
+        # Removal shifts child indexes. Only detach survivors that actually reference a removed ID.
+        for i, e in enumerate(self.root):
+            if e in self._shared:
+                self._shared[e] = i
+                affected = False
+                _map_references(e, probe)
+                if not affected:
+                    continue
+                e = self._detach(e)
             if _map_references(e, keep) and _get(e, "ID"):
                 self.changed.add(int(_get(e, "ID")))
 
@@ -2245,10 +2280,12 @@ def copy_selection(root: ET.Element, catalog, ids: list[int]) -> Clipboard:
     return Clipboard(copies, selected, anchor, external, tuple(dict.fromkeys(packages)))
 
 
-def apply(root: ET.Element, catalog, operations: list[dict], *, clipboard: Clipboard | None = None) -> dict:
+def apply(
+    root: ET.Element, catalog, operations: list[dict], *, clipboard: Clipboard | None = None, copy_on_write=False
+) -> dict:
     if not isinstance(operations, list) or not operations:
         raise ValueError("请提供非空的编辑操作列表")
-    batch = _Batch(root, catalog, clipboard)
+    batch = _Batch(root, catalog, clipboard, copy_on_write=copy_on_write)
     for index, op in enumerate(operations, 1):
         if not isinstance(op, dict) or not isinstance(op.get("op"), str) or op["op"] not in _OPERATIONS:
             raise ValueError(f"第 {index} 步未指定有效的编辑操作")
