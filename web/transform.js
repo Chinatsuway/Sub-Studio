@@ -1,4 +1,4 @@
-import { call, guard } from './client.js'
+import { changeScene } from './client.js'
 import { angleAt, angleDelta } from './turret.js'
 
 const rad = Math.PI / 180
@@ -143,7 +143,7 @@ export async function previewSelection(app, drag) {
     while (drag.next && view.transformDrag === drag) {
       const op = drag.next
       drag.next = null
-      const scene = await call('scene', { ...guard(app.scene), operations: [op] })
+      const scene = await changeScene(app.scene, [op])
       if (
         view.transformDrag !== drag ||
         app.scene.revision !== scene.revision ||

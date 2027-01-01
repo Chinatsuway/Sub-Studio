@@ -539,10 +539,12 @@ export function gestures(app) {
           if (drag.handle.key === 'transform') {
             const op = adjustSelection(view, drag.handle, pointer, ev)
             const last = drag.change?.operations[0]
-            if (op.rotation === last?.rotation && op.scale === last?.scale) break
+            if (op.rotation === last?.rotation && op.scale === last?.scale) return
             drag.change = { operations: [op], label: '变换选区' }
             drag.rotation = op.rotation
             drag.scale = op.scale
+            // Release commits this pose directly; don't queue another preview ahead of its response.
+            if (ev.type === 'pointerup') return
             drag.next = op
             const active = drag
             app.run(() => previewSelection(app, active))
@@ -669,6 +671,17 @@ export function gestures(app) {
       if (ev.button === 2 || !drag) return
       pointerMove(ev)
       const d = drag
+      if (d?.handle?.key === 'transform') {
+        // Keep the preview visible until the server confirms the pose or rejects it.
+        drag = view.transformDrag = null
+        try {
+          if (d.change && d.revision === app.scene.revision && (d.rotation % 360 || (d.scale ?? 1) !== 1))
+            await app.edit(d.change.operations, d.change.label)
+        } finally {
+          reset()
+        }
+        return
+      }
       reset()
       if (!d || app.scene.revision !== d.revision) return
       if (d.layout && d.layout === app.layout) {
@@ -677,10 +690,7 @@ export function gestures(app) {
         return
       }
       if (d.type === 'control') {
-        if (d.moved && d.change) {
-          if (d.handle.key === 'transform' && !(d.rotation % 360) && (d.scale ?? 1) === 1) return
-          await app.edit(d.change.operations, d.change.label)
-        }
+        if (d.moved && d.change) await app.edit(d.change.operations, d.change.label)
       } else if (d.type === 'move') {
         const [dx, dy] = d.delta || [0, 0]
         if (dx || dy) await app.edit([{ op: 'move', ids: app.getIds(), dx, dy }], '移动对象')

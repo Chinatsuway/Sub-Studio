@@ -21,7 +21,7 @@ import { installAnalysis } from './design-inspect.js'
 import { installArrangement } from './arrange.js'
 import { initPreferences } from './preferences.js'
 import { editCircuit } from './circuit-tools.js'
-import { call, loadCatalog, waitForStudio, guard } from './client.js'
+import { call, changeScene, loadCatalog, waitForStudio, guard } from './client.js'
 import { gestures, tools } from './gestures.js'
 import { imageDialog } from './textures.js'
 import { pickFile } from './import-files.js'
@@ -440,7 +440,7 @@ function agentFocus(state) {
 }
 async function refresh(force = false, opts = {}) {
   const current = app.scene
-  const s = await call('scene')
+  const s = opts.scene ?? (await call('scene'))
   if (app.scene && s.session === app.scene.session && s.revision < app.scene.revision) return
   const reset =
     force ||
@@ -563,17 +563,17 @@ function markIssue(index, unimportant) {
 }
 function edit(operations, label, options = {}) {
   return mutate(async () => {
-    const result = await call('edit', {
-      ...guard(options.expected || app.scene),
+    const base = options.expected || app.scene
+    const result = await changeScene(base, typeof operations === 'function' ? operations() : operations, {
       label,
-      operations: typeof operations === 'function' ? operations() : operations,
       by: 'ui',
       dryRun: false,
     })
+    const { result: changes, ...scene } = result
     const ids = options.selectPasted
-      ? result.result.pasted
-      : options.selectCreated && result.result.created.length
-        ? [result.result.created[0]]
+      ? changes.pasted
+      : options.selectCreated && changes.created.length
+        ? [changes.created[0]]
         : options.select
     if (options.selectPasted) {
       app.device = null
@@ -583,14 +583,14 @@ function edit(operations, label, options = {}) {
       hint()
       if (view.mode === 'clean') mode('design')
     }
-    await refresh(false, { select: ids })
+    await refresh(false, { select: ids, scene: same(base, app.scene) ? scene : null })
     if (options.selectPasted && same(result, app.scene) && ids.every((id) => view.selection.has(id))) {
       app.recentCopy = { selection: view.selection, until: performance.now() + 5000 }
       view.hover = null
     }
-    if (result.result.overrideChanges?.length)
-      toast(result.result.overrideChanges.length + ' 台设备已改用蓝图参数')
-    else if (result.result.newIssues.length) toast(result.result.newIssues[0].text, false, 'triangle-alert')
+    if (changes.overrideChanges?.length)
+      toast(changes.overrideChanges.length + ' 台设备已改用蓝图参数')
+    else if (changes.newIssues.length) toast(changes.newIssues[0].text, false, 'triangle-alert')
     return result
   })
 }

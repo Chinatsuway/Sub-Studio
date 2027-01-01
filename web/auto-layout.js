@@ -1,4 +1,4 @@
-import { call, guard } from './client.js'
+import { changeScene } from './client.js'
 import { $, esc, icon, toast } from './ui.js'
 import { helpFor } from './property-hints.js'
 import { propertyName } from './zh.js'
@@ -199,7 +199,7 @@ export function openLayout(app, target, rect) {
 
   async function load(op, scroll) {
     try {
-      const next = await call('scene', { ...guard(scene), operations: [op] })
+      const next = await changeScene(scene, [op])
       if (!current() || request !== op) return
       const { generation, newIssues, noChange } = next.result
       const byId = new Map(next.entities.map((e) => [e.id, e]))

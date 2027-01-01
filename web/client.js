@@ -39,3 +39,19 @@ export async function waitForStudio() {
 export function guard(s) {
   return { revision: s.revision, session: s.session }
 }
+
+export async function changeScene(base, operations, edit) {
+  const next = await call(edit ? 'edit' : 'scene', {
+    ...guard(base),
+    operations,
+    sceneDelta: true,
+    ...edit,
+  })
+  if (next.entityUpdates) {
+    // A preview must not mutate the current scene or another in-flight preview.
+    next.entities = Object.assign(base.entities.slice(), next.entityUpdates)
+    next.attached ??= base.attached
+    delete next.entityUpdates
+  }
+  return next
+}

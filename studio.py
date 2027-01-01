@@ -355,10 +355,14 @@ class Studio:
                     known.add(pkg.casefold())
             if len(packages) > initial:
                 root.set("requiredcontentpackages", ", ".join(packages))
-        next_scene = Scene(
-            target, catalog, scope=self.scope, marks=self.marks,
-            previous=self.scene, changed=set(result["changed"]),
-        )
+        next_scene = None
+        if not result.get("overrideChanges") and edits._geometry_only(operations):
+            next_scene = self.scene._geometry_edit(target)
+        if next_scene is None:
+            next_scene = Scene(
+                target, catalog, scope=self.scope, marks=self.marks,
+                previous=self.scene, changed=set(result["changed"]),
+            )
         describe_changes(self.scene, next_scene, result, self.root, root)
         if "generation" in result:
             from auto_layout import check_counts
@@ -822,7 +826,8 @@ class Studio:
                     state["custom"] = textures.preview_imports(self.clipboard.skins)
             if "trace" in args:
                 state["trace"] = self._trace(scene, args["trace"], state.get("result"))
-            return dict(state, **scene.data(), activity=list(self.activity))
+            base = self.scene if "operations" in args and args.get("sceneDelta") is True else None
+            return dict(state, **scene.data(base), activity=list(self.activity))
         if action == "peek":
             self.index.result()
             path = self.library.path(args["key"])
@@ -966,7 +971,11 @@ class Studio:
         if action == "edit":
             if not isinstance(args.get("dryRun", True), bool):
                 raise ValueError("dryRun 仅接受 true 或 false。")
-            result, scene, _ = self._edit(args, args.get("dryRun") is False)
+            base = self.scene
+            commit = args.get("dryRun") is False
+            result, scene, _ = self._edit(args, commit)
+            if commit and args.get("sceneDelta") is True:
+                return dict(self.status(), **self.scene.data(base), activity=list(self.activity), result=result)
             return dict(
                 self.status(),
                 result=result,

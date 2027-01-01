@@ -3,6 +3,8 @@ from __future__ import annotations
 import hashlib
 import json
 from collections import Counter, defaultdict
+from copy import copy
+from functools import cached_property
 from math import cos, isfinite, radians, sin
 from xml.etree import ElementTree as ET
 
@@ -156,6 +158,18 @@ def overlap(a, b):
 
 def center(rect):
     return [rect[0] + rect[2] / 2, rect[1] - rect[3] / 2]
+
+
+def _check_components(data):
+    # Scaling lights, labels and wire widths does not change power or path diagnostics.
+    return [
+        c for c in data["components"]
+        if c["name"].lower() not in ("lightcomponent", "itemlabel", "wire")
+    ]
+
+
+def _wire_bounds(nodes):
+    return union([x - 2, y + 2, 4, 4] for x, y in nodes)
 
 
 def gap_probes(gap):
@@ -500,6 +514,68 @@ class Scene:
                         pin["customLabel"] = pin["label"] = labels[pin["name"]]
         return definition, info
 
+    def _assign_room(self, entity, rect):
+        xy = center(rect)
+        room_id = next((r["id"] for r in self.rooms if contains(r["rect"], xy)), None)
+        if room_id is None:
+            entity.pop("room", None)
+        else:
+            entity["room"] = room_id
+
+    def _geometry_edit(self, root):
+        """Reuse topology and checks for moves and transforms with only local spatial effects."""
+        from crew_paths import door_settings
+
+        if self.attached or any(
+            prefab is not self.catalog.prefabs.get(row["key"]) for prefab, row in self._local.values()
+        ):
+            return None
+        scene = copy(self)
+        scene.root = root
+        scene.elements = self.elements.copy()
+        scene.entities = self.entities.copy()
+        scene._local = self._local.copy()
+        # The draft shares every untouched XML node and preserves order for these two operations.
+        for original, element in zip(self.root, root, strict=True):
+            if element is original:
+                continue
+            if element.tag not in ("Item", "Structure"):
+                return None
+            n = int(_get(element, "ID"))
+            old = self.entities[n]
+            prefab, data = self._local[n]
+            if "parent" in old or old.get("contents") or "gapId" in old:
+                return None
+            if element.tag == "Structure":
+                if prefab and prefab.get("hasBody"):
+                    return None
+            elif door_settings(self, old) or any(
+                c["name"].lower() in ("pump", "oxygengenerator") for c in old["components"]
+            ):
+                return None
+            local = scene._parse_entity(element, n)
+            updated = local[1]
+            if (min(data["rect"][2:]) <= 0) != (min(updated["rect"][2:]) <= 0):
+                return None
+            if data.keys() != updated.keys() or _check_components(data) != _check_components(updated):
+                return None
+            if original.find("Wire") is None and element.find("Wire") is not None:
+                return None
+            if element.tag == "Item":
+                definition = self.catalog.definitions.get(old["key"], ())
+                if any(str(c.tag).lower() == "staticbody" for c in definition):
+                    scene.__dict__.pop("monitor_bounds", None)
+            scene.elements[n] = element
+            scene._local[n] = local
+            row = scene.entities[n] = old | updated
+            row["attrs"] = element.attrib
+            if row.get("nodes"):
+                row["rect"] = _wire_bounds(row["nodes"])
+            elif not row.get("wire"):
+                scene._assign_room(row, row["rect"])
+        scene.bounds = union(scene._bounds())
+        return scene
+
     def _relate(self):
         docking_ports = {s.get("linkedto") for s in self.root.findall("LinkedSubmarine")}
         parked = defaultdict(list)
@@ -541,7 +617,7 @@ class Scene:
                 e["wire"] = True
                 e["endpoints"] = sorted(self.endpoints.get(id_, []), key=lambda ep: ep["end"] or 0)
                 if e.get("nodes"):
-                    e["rect"] = union([x - 2, y + 2, 4, 4] for x, y in e["nodes"])
+                    e["rect"] = _wire_bounds(e["nodes"])
                 self.types["Wire"] += 1
         for id_, e in self.entities.items():
             if e["kind"] != "Hull" and (not e.get("wire") or e.get("parent")):
@@ -559,10 +635,7 @@ class Scene:
                     top = self.entities[top["parent"]]
                 if top is not e:
                     e["host"] = top["id"]
-                xy = center(top["rect"])
-                room_id = next((r["id"] for r in self.rooms if contains(r["rect"], xy)), None)
-                if room_id is not None:
-                    e["room"] = room_id
+                self._assign_room(e, top["rect"])
         for wire, endpoints in self.endpoints.items():
             if wire not in self.entities or self.elements[wire].find("Wire") is None:
                 self.issue(
@@ -609,20 +682,35 @@ class Scene:
                         "overlap", f"舱室 #{a['id']} 与 #{b['id']} 重叠 {dx:g} × {dy:g} px", a["id"], b["id"]
                     )
 
-    def data(self):
-        return dict(
+    @cached_property
+    def monitor_bounds(self):
+        return physical_bounds(self.root, self.catalog) if self.rooms else None
+
+    def data(self, previous=None):
+        data = dict(
             meta=self.meta,
             display=self.display,
             kind=self.kind,
             counts=dict(self.types),
-            entities=list(self.entities.values()),
             bounds=self.bounds,
-            monitorBounds=physical_bounds(self.root, self.catalog) if self.rooms else None,
+            monitorBounds=self.monitor_bounds,
             issues=self.issues,
             unimportantIssues=self.unimportant_issues,
             layers=dict(self.layers),
-            attached=self.attached,
         )
+        if previous is None or previous.catalog is not self.catalog or self.entities.keys() != previous.entities.keys():
+            data["entities"] = list(self.entities.values())
+            data["attached"] = self.attached
+        else:
+            # Compare final rows, not just edited IDs: a moved hull can reassign untouched devices.
+            data["entityUpdates"] = {
+                i: row
+                for i, (old, row) in enumerate(zip(previous.entities.values(), self.entities.values()))
+                if old != row
+            }
+            if self.attached != previous.attached:
+                data["attached"] = self.attached
+        return data
 
     def overview(self):
         counts = Counter(

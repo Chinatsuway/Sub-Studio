@@ -303,6 +303,48 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(occupants(self.call("scene")), [3])
         self.assertEqual(self.call("inspect", id=1)["items"][0]["occupants"], [3])
 
+    def test_scene_delta_includes_indirect_changes_and_falls_back_on_add(self):
+        root = new_design("艇", "Player", "1.0", "Vanilla")
+        ET.SubElement(root, "Hull", ID="7", rect="0,100,100,100")
+        ET.SubElement(root, "Item", ID="5", identifier="custom", rect="10,90,20,20")
+        ET.SubElement(root, "Item", ID="8", identifier="custom", rect="210,90,20,20")
+        ET.SubElement(root, "Item", ID="1", identifier="custom", rect="410,90,20,20")
+        self.call("import", data=base64.b64encode(encode(root)).decode(), discard=True)
+        base = self.call("scene")
+        move = [dict(op="move", id=7, dx=200, dy=0)]
+        preview = self.call("scene", operations=move, sceneDelta=True)
+        self.assertNotIn("entities", preview)
+        self.assertEqual([e["id"] for e in preview["entityUpdates"].values()], [7, 5, 8])
+        self.assertNotIn("room", preview["entityUpdates"][1])
+        self.assertEqual(preview["entityUpdates"][2]["room"], 7)
+        self.assertEqual(self.call("scene")["entities"], base["entities"])
+        reply = self.call("edit", operations=move, dryRun=False, sceneDelta=True)
+        self.assertEqual(reply["entityUpdates"], preview["entityUpdates"])
+        with self.assertRaises(Conflict):
+            self.editor.dispatch(dict(action="edit", operations=move, dryRun=False, sceneDelta=True,
+                                      revision=base["revision"], session=base["session"]))
+        reply = self.call("edit", operations=[dict(op="add", kind="WayPoint")], dryRun=False, sceneDelta=True)
+        self.assertEqual(reply["entities"], self.call("scene")["entities"])
+
+    def test_geometry_moves_update_rooms_and_preserve_preview_isolation(self):
+        root = new_design("艇", "Player", "1.0", "Vanilla")
+        ET.SubElement(root, "Hull", ID="1", rect="0,100,100,100")
+        ET.SubElement(root, "Hull", ID="2", rect="100,100,100,100")
+        ET.SubElement(root, "Item", ID="3", identifier="custom", rect="10,90,20,20")
+        self.call("import", data=base64.b64encode(encode(root)).decode(), discard=True)
+        before = self.call("scene")
+        ops = [dict(op="move", id=3, dx=100, dy=0)]
+        trial = self.call("scene", operations=ops, sceneDelta=True)
+        self.assertEqual(trial["entityUpdates"][2]["room"], 2)
+        self.assertEqual(self.call("scene")["entities"][2]["room"], 1)
+        self.call("edit", operations=ops, dryRun=False)
+        outside = self.call("edit", operations=ops, dryRun=False, sceneDelta=True)
+        self.assertNotIn("room", outside["entityUpdates"][2])
+        self.assertEqual(before["entities"][2]["room"], 1)
+        self.assertEqual(self.call("inspect", id=2)["items"][0]["occupants"], [])
+        self.call("undo")
+        self.assertEqual(self.call("inspect", id=2)["items"][0]["occupants"], [3])
+
     def test_history_isolates_nested_edits_and_reindexed_survivors(self):
         root = new_design("主艇", "Player", "1.0", "Vanilla")
         root.append(ET.Comment("保留"))

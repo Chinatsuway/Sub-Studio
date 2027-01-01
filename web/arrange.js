@@ -1,4 +1,4 @@
-import { call, guard } from './client.js'
+import { changeScene } from './client.js'
 import { $, actionBtn, esc, icon, pickOptions } from './ui.js'
 import { helpFor } from './property-hints.js'
 import { propertyName } from './zh.js'
@@ -160,7 +160,7 @@ export function installArrangement(app) {
         if (s.fixed) op.spacing = s.spacing
       } else op.reference = s.reference
     }
-    const next = await call('scene', { ...guard(scene), operations: [op] })
+    const next = await changeScene(scene, [op])
     if (app.scene !== scene || app.getIds().join() !== ids.join()) return
     if (next.result.noChange) return
     lockCheck(view, next)
@@ -248,7 +248,7 @@ function startMirror(app, axis) {
   }
   async function load(op) {
     try {
-      const next = await call('scene', { ...guard(scene), operations: [op] })
+      const next = await changeScene(scene, [op])
       if (!live() || op !== request) return
       lockCheck(view, next)
       const byId = Object.fromEntries(next.entities.map((e) => [e.id, e]))

@@ -1360,8 +1360,12 @@ class Clipboard:
     packages: tuple[str, ...]
 
 
+def _geometry_only(operations):
+    return all(isinstance(op, dict) and op.get("op") in ("move", "transform") for op in operations)
+
+
 class _Batch:
-    def __init__(self, root, catalog, clipboard=None, *, copy_on_write=False):
+    def __init__(self, root, catalog, clipboard=None, *, copy_on_write=False, reserve_ids=True):
         self.root = root
         self.catalog = catalog
         self.clipboard = clipboard
@@ -1376,17 +1380,8 @@ class _Batch:
                 if n in self.entities:
                     raise ValueError(f"蓝图存在重复 ID {n}")
                 self.entities[n] = e
-        self.next_id = max(self.entities, default=0) + 1
-        self.used = set(self.entities)
-        if root.tag == "LinkedSubmarine":
-            self.used.add(int(_get(root, "originalmyport", 0)))
-
-        def reserve(n):
-            self.used.add(n)
-            return n
-
-        for e in root:
-            _map_references(e, reserve)
+        if reserve_ids:
+            self._reserve_ids()
         self.created = []
         self.changed = set()
         self.override_changes = set()
@@ -1409,6 +1404,20 @@ class _Batch:
     def _writable(self, n):
         # All edits of existing entities, including nested components, must use the draft's copy.
         return self._detach(self.entities[n])
+
+    def _reserve_ids(self):
+        # Reserve against the original document, even if the first operation deletes a reference.
+        self.next_id = max(self.entities, default=0) + 1
+        self.used = set(self.entities)
+        if self.root.tag == "LinkedSubmarine":
+            self.used.add(int(_get(self.root, "originalmyport", 0)))
+
+        def reserve(n):
+            self.used.add(n)
+            return n
+
+        for e in self.root:
+            _map_references(e, reserve)
 
     def _allocate(self):
         for _ in range(MAX_ID):
@@ -2285,7 +2294,7 @@ def apply(
 ) -> dict:
     if not isinstance(operations, list) or not operations:
         raise ValueError("请提供非空的编辑操作列表")
-    batch = _Batch(root, catalog, clipboard, copy_on_write=copy_on_write)
+    batch = _Batch(root, catalog, clipboard, copy_on_write=copy_on_write, reserve_ids=not _geometry_only(operations))
     for index, op in enumerate(operations, 1):
         if not isinstance(op, dict) or not isinstance(op.get("op"), str) or op["op"] not in _OPERATIONS:
             raise ValueError(f"第 {index} 步未指定有效的编辑操作")

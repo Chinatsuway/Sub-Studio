@@ -499,6 +499,11 @@ class EditTests(unittest.TestCase):
         )
         self.assertEqual(self.entity(7).get("identifier"), "redwire")
 
+    def test_delete_then_add_preserves_original_id_reservations(self):
+        ET.SubElement(self.root, "WayPoint", ID="1", x="0", y="0", linkedto0="2")
+        result = self.edit(dict(op="remove", id=1), dict(op="add", kind="WayPoint"))
+        self.assertEqual(result["created"], [3])
+
     def test_unresolved_references_do_not_rebind(self):
         self.edit(dict(op="add", identifier="locker"), dict(op="add", kind="WayPoint"))
         self.entity(1).find("ItemContainer").set("contained", "3,,")
