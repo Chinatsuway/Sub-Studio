@@ -548,6 +548,7 @@ class EditorTests(unittest.TestCase):
         self.assertFalse(p.locator("#left").is_visible())
         self.assertFalse(p.locator("#right").is_visible())
         panels.click()
+        p.set_viewport_size(dict(width=1440, height=900))
         p.emulate_media(reduced_motion="reduce")
         p.reload()
         self.wait_for_workspace(p)
@@ -1827,6 +1828,49 @@ class EditorTests(unittest.TestCase):
             arg=previous and previous["token"],
         )
         return self.state()["clipboard"]
+
+    def test_module_menu_across_blueprints(self):
+        p = self.page
+        self.call("new", name="接线选区", kind="Player", discard=True)
+        a, b, wire = self.add_entities(
+            dict(op="add", identifier="button", x=-120, y=16, **{"as": "switch"}),
+            dict(op="add", identifier="relaycomponent", x=64, y=16, **{"as": "relay"}),
+            {"op": "connect", "from": ["switch", "signal_out"], "to": ["relay", "toggle"]},
+        )
+        self.call("copy", ids=[a])
+        clipboard = self.state()["clipboard"]
+        self.call("focus", ids=[a, b], rect=[-240, 160, 480, 320], mode="design")
+        p.evaluate("SubStudio.ready()")
+        x, y, w, h = self.inspect(b)["rect"]
+        p.mouse.click(*self.screen([x + w / 2, y - h / 2]), button="right")
+        p.locator("[data-menu=save-module]").click()
+        p.locator("#module-name").fill("继电开关")
+        p.locator("#confirm").click()
+        p.locator("#modal").wait_for(state="hidden")
+        self.call("new", name="目标艇", kind="Player", discard=True)
+        self.call("focus", ids=[], rect=[-512, 320, 1024, 640], mode="design")
+        p.evaluate("SubStudio.ready()")
+        p.mouse.click(*self.screen([128, 64]), button="right")
+        p.locator("[data-menu=insert-module]").click()
+        p.locator(".module-preview img").wait_for()
+        with self.edit():
+            p.locator("#confirm").click()
+        first, last = self.state()["selected"]
+        self.assertEqual(self.state()["clipboard"], clipboard)
+        one, two = self.inspect(first), self.inspect(last)
+        self.assertTrue(any(pin["wires"] for pin in one["pins"]))
+        for axis, goal in enumerate((128, 64)):
+            edges = [e["rect"][axis] for e in (one, two)]
+            edges.extend(e["rect"][axis] + (1 if axis == 0 else -1) * e["rect"][axis + 2] for e in (one, two))
+            self.assertAlmostEqual((min(edges) + max(edges)) / 2, goal, delta=1)
+        with self.edit():
+            p.keyboard.press("Control+z")
+        self.assertFalse(self.call("scene")["entities"])
+        p.locator("[data-action=modules]").click()
+        p.locator("#remove-module").click()
+        p.locator("#confirm").click()
+        p.locator(".module-library .empty").wait_for()
+        self.assertEqual(self.call("module_list")["items"], [])
 
     def test_copy_paste_across_submarines(self):
         p = self.page

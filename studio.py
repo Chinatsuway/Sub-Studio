@@ -18,6 +18,7 @@ from xml.etree import ElementTree as ET
 
 import edits
 import harbor
+import modules
 from blueprint import (
     Library,
     atomic_save,
@@ -99,6 +100,7 @@ class Studio:
         )
         preferences = self.library.projects / ".editor.json" if projects else self.checks_dir.parent / "editor.json"
         self.preferences = Preferences(preferences)
+        self.modules = modules.ModuleLibrary(self.library.projects / ".modules" if projects else None)
         self.index = self.pool.submit(self.library.refresh, self.catalog)
         self.revision = 0
         self.catalog_revision = 1
@@ -290,6 +292,50 @@ class Studio:
             self._open(None)
         return self.status()
 
+    def _module(self, args):
+        action = args["action"]
+        name = args.get("name")
+        if not isinstance(args.get("dryRun", True), bool):
+            raise ValueError("dryRun 应为布尔值。")
+        commit = args.get("dryRun") is False
+        if action == "module_list":
+            items, warnings = self.modules.scan()
+            return dict(items=items, warnings=warnings)
+        if action == "module_get":
+            module = self.modules.load(name)
+            data = dict(module=module.info())
+            if args.get("scene"):
+                root = self._new(module.name, "Player")
+                root.extend(module.data.entities.values())
+                catalog = self.textures.base_catalog(self.catalog) if self.textures.skins else self.catalog
+                catalog, textures = Textures().with_imports(catalog, module.skins(catalog))
+                scene = Scene(root, catalog)
+                data.update(scene.data(), catalogRevision=self.catalog_revision, custom=textures.preview_imports(textures.skins))
+                if "trace" in args:
+                    data["trace"] = self._trace(scene, args["trace"])
+            return data
+        if action == "module_delete":
+            info = self.modules.delete(name, token=args.get("token")) if commit else self.modules.get(name)
+            return dict(module=info, committed=commit)
+        self._guard(args)
+        self._require_document()
+        if action == "module_save":
+            clip = edits.copy_selection(self.scene.root, self.catalog, args.get("ids"))
+            info = self.modules.save(
+                name, clip, skins=self.textures.capture(clip.entities), description=args.get("description", ""),
+                source=self.scene.name, dry_run=not commit,
+            )
+            return dict(module=info, externalWires=len(clip.external_wires), committed=commit)
+        if action != "module_insert":
+            raise ValueError(f"未知的组合操作 {action}")
+        if ("x" in args) != ("y" in args):
+            raise ValueError("请同时指定组合中心的 X 和 Y 坐标。")
+        op = dict(op="paste", module=name)
+        op.update({k: args[k] for k in ("token", "x", "y") if k in args})
+        result, scene, _ = self._edit(dict(args, operations=[op], label=f"插入组合 · {name}"), commit)
+        return dict(module=result["module"], committed=result["committed"], result=result,
+                    affected=[summary(scene.entities[n]) for n in result["pasted"][:100]])
+
     def _capture(self, label, rename, name_only, *, compact=False):
         return Entry(
             zlib.compress(ET.tostring(self.root, encoding="utf-8"), 1) if compact else self.root,
@@ -335,15 +381,25 @@ class Studio:
         pastes = [op for op in operations if op["op"] == "paste"]
         clip = self.clipboard if pastes else None
         if pastes:
-            if not clip:
+            if any("module" in op for op in pastes):
+                name = pastes[0].get("module")
+                if not name or any(op.get("module") != name or "clipboard" in op for op in pastes):
+                    raise ValueError("同一批粘贴操作请使用同一个组合。")
+                module = self.modules.load(name)
+                if any("token" in op and op["token"] != module.token for op in pastes):
+                    raise Conflict("组合已更新，请重新打开。")
+                clip = Selection(module.data, module.skins(self.catalog), module.info())
+            elif not clip:
                 raise ValueError("请先复制蓝图对象。")
-            if any("clipboard" in op and op["clipboard"] != clip.info["token"] for op in pastes):
+            elif any("clipboard" in op and op["clipboard"] != clip.info["token"] for op in pastes):
                 raise Conflict("剪贴板已更新，请核对复制内容后重新粘贴。")
             catalog, textures = self.textures.with_imports(self.catalog, clip.skins)
         root = _fork(self.root)
         target = self._scope(root, self.scope)
         prior_packages = target.get("requiredcontentpackages", "")
         result = edits.apply(target, catalog, operations, clipboard=clip.data if clip else None, copy_on_write=True)
+        if pastes and "module" in pastes[0]:
+            result["module"] = clip.info
         if self.scope >= 0 and target.get("requiredcontentpackages", "") != prior_packages:
             packages = [p.strip() for p in root.get("requiredcontentpackages", "").split(",") if p.strip()]
             known = {p.strip().casefold() for p in (*packages, *prior_packages.split(","))}
@@ -841,7 +897,7 @@ class Studio:
             if "operations" in args:
                 state["result"], scene, textures = self._edit(args, False)
                 if textures is not self.textures:
-                    state["custom"] = textures.preview_imports(self.clipboard.skins)
+                    state["custom"] = textures.preview_imports(textures.skins.keys() - self.textures.skins.keys())
             if "trace" in args:
                 state["trace"] = self._trace(scene, args["trace"], state.get("result"))
             base = self.scene if "operations" in args and args.get("sceneDelta") is True else None
@@ -915,6 +971,9 @@ class Studio:
                 and match(args.get("q", ""), d["name"], d["display"], d["file"], d["package"])
             ]
             return dict(context, **page(rows, args), warnings=self.library.warnings)
+        if action.startswith("module_"):
+            response = self._module(args)
+            return dict(session=self.session, revision=self.revision, **response)
         if action == "focus":
             self._guard(args)
             self._require_document()

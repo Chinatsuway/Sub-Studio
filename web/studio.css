@@ -1114,9 +1114,6 @@ footer button {
   .float button {
     padding: 0 5px;
   }
-  #zoom [data-action='panels'] {
-    display: none;
-  }
   .rail button {
     width: 25px;
   }

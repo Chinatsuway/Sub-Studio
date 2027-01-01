@@ -66,6 +66,7 @@ INSTRUCTIONS = (
     "用 transform 同时旋转或缩放整组选区，内部电线的节点和炮塔射界随选区变换。"
     "通过 search、inspect 定位对象，使用稳定的整数 ID 编辑。"
     "跨蓝图复制先用 copy_selection 冻结选区，切换到目标蓝图后，用新版本和原 clipboard.token 预演 paste。"
+    "用 module 保存或插入常用组合，保留内部接线、库存和贴图。save、insert、delete 默认预演。"
     "向容器补货先查 slot_capacity，再用 stock 新建一叠或 contain 移动已有物品。"
     "预览其他蓝图时先查 library，再将蓝图库中的 key 传给 snapshot，不会切换当前文档。"
     "添加部件前可以先查 prefabs，再将候选 key 传给 snapshot(mode='palette',keys=[...]) 查看实物。"
@@ -195,6 +196,16 @@ def schema():
             "copy": {"action": "copy", "ids": [240, 267], **stamp},
             "paste": {"op": "paste", "clipboard": "<copy.clipboard.token>", "x": 480, "y": -160},
             "placement": "整组选区的中心落在 x,y。省略两者保留原坐标。切换蓝图后使用目标蓝图的会话和版本。",
+        },
+        "modules": {
+            "guide": "组合保留内部接线、库存、贴图和相对位置，externalWires 是排除的外接线数量。写入需传 dryRun=false，删除还需要预演返回的 module.token。",
+            "save": {"action": "module_save", **stamp, "name": "水泵控制", "ids": [240, 267], "description": "按钮与水泵"},
+            "list": {"action": "module_list"},
+            "get": {"action": "module_get", "name": "水泵控制"},
+            "preview": {"action": "snapshot", "mode": "wires", "module": "水泵控制"},
+            "insert": {"action": "module_insert", **stamp, "name": "水泵控制", "x": 480, "y": -160, "dryRun": True},
+            "paste": {"op": "paste", "module": "水泵控制", "token": "<module.token>", "x": 480, "y": -160},
+            "delete": {"action": "module_delete", "name": "水泵控制"},
         },
         "edit": {"action": "edit", **stamp, "dryRun": True, "label": "添加按键与水泵", "operations": batch},
         "generate": {
@@ -524,8 +535,9 @@ class Client:
             async with self.lock:
                 await self._ready()
                 return await asyncio.to_thread(self._extract_submarine, source, destination)
-        if action == "snapshot" and "key" in data and ("operations" in data or data.get("mode") == "palette"):
-            raise ValueError("查看指定蓝图库项目时，不能同时预演修改或使用 palette 模式。")
+        if action == "snapshot" and ("key" in data or "module" in data):
+            if ("key" in data and "module" in data) or "operations" in data or data.get("mode") == "palette":
+                raise ValueError("请单独预览蓝图库文件或组合。")
         readonly = {
             "settings",
             "save_options",
@@ -544,15 +556,19 @@ class Client:
             "mods",
             "scene",
             "snapshot",
+            "module_list",
+            "module_get",
         }
         if (
-            action not in readonly
+            (action not in readonly and action != "module_delete")
             or "operations" in data
             or (action == "settings" and "changes" in data)
             or (action == "save_options" and any(k in data for k in ("ship", "harbor", "description")))
         ):
             _stamp(data)
-        if action in ("edit", "generate", "save_options") and not isinstance(data.setdefault("dryRun", True), bool):
+        if action in ("edit", "generate", "save_options", "module_save", "module_insert", "module_delete") and not isinstance(
+            data.setdefault("dryRun", True), bool
+        ):
             raise ValueError("dryRun 应为布尔值。使用 true 预演，false 提交。")
         if action == "snapshot" and data.get("mode") == "palette":
             keys = data.get("keys")
@@ -783,7 +799,7 @@ def mcp_server():
             "circuit 用 ids=[电路盒 ID] 查看内部元件、端口和接线。可带 operations 预演，rect 使用盒内坐标。\n"
             "agent 或 design 单选炮塔时显示射界，turretArc.pivot 为转轴游戏坐标，handles 为各手柄的截图像素坐标。\n"
             "lighting=true 显示编辑器灯光预览。lightTime 为闪烁和脉冲取样时间（秒），默认 0。\n"
-            "key 可指定 library 中的任意蓝图，不切换当前文档，不能与 operations 或 palette 同用。\n"
+            "key 可指定蓝图库文件，module 可按名称预览常用组合。预览时保留当前文档。\n"
             "palette 用 keys 传 1 至 24 个 prefabs 搜索结果的 key，对照部件实物，无需提前放置。\n"
             "可传入 operations 和当前 session、revision 预览修改并返回变更及新增问题，不写入会话。"
         ),
@@ -794,6 +810,7 @@ def mcp_server():
         pin: str | None = None,
         hypothetical: dict[str, str] | None = None,
         key: str | None = None,
+        module: str | None = None,
         keys: list[str] | None = None,
         rect: list[float] | None = None,
         annotate: list[int] | None = None,
@@ -817,6 +834,7 @@ def mcp_server():
                     pin=pin,
                     hypothetical=hypothetical,
                     key=key,
+                    module=module,
                     keys=keys,
                     rect=rect,
                     annotate=annotate,
@@ -997,6 +1015,32 @@ def mcp_server():
     )
     async def copy_selection(session: str, revision: int, ids: list[int]) -> dict[str, Any]:
         return await client.call(dict(action="copy", session=session, revision=revision, ids=ids))
+
+    @app.tool(
+        annotations=change,
+        description=(
+            "复用蓝图组合。list 列出组合，get 按 name 返回详情。save 传 name 和 ids，保存选区、内部接线和贴图。\n"
+            "insert 传 name 和可选中心 x,y，省略坐标保留原位。save、insert 需传 session、revision。\n"
+            "可用 snapshot(operations=[{op:'paste',module:名称,token:版本,x:X,y:Y}]) 查看插入效果。\n"
+            "save、insert、delete 默认预演，dryRun=false 才提交。删除时需带回预演的 module.token。"
+        ),
+    )
+    async def module(
+        action: Literal["save", "list", "get", "insert", "delete"],
+        name: str | None = None,
+        ids: list[int] | None = None,
+        description: str | None = None,
+        x: float | None = None,
+        y: float | None = None,
+        token: str | None = None,
+        dryRun: bool = True,
+        session: str | None = None,
+        revision: int | None = None,
+    ) -> dict[str, Any]:
+        return await client.call(_compact(dict(
+            action=f"module_{action}", name=name, ids=ids, description=description,
+            x=x, y=y, token=token, dryRun=dryRun, session=session, revision=revision,
+        )))
 
     @app.tool(
         annotations=change,
@@ -1233,6 +1277,7 @@ def parser():
     shot.add_argument("--mount",nargs=2,action="append",metavar=("ID","KEY"),help="在预留炮座上试装，可重复")
     shot.add_argument("--ids", nargs="+", type=int, help="聚焦指定实体")
     shot.add_argument("--key", help="查看指定蓝图库项目，不切换当前文档")
+    shot.add_argument("--module", help="按名称预览组合")
     shot.add_argument("--keys", nargs="+", help="palette 视图展示的部件 key，1 到 24 个")
     shot.add_argument("--annotate", nargs="+", type=int, help="限定标注的实体 ID")
     shot.add_argument(

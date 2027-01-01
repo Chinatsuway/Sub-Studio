@@ -181,7 +181,7 @@ class LocalEditor:
             raise ValueError("请求必须为 JSON 对象。")
         if args.get("action") == "snapshot":
             state = await run_in_threadpool(self.studio.dispatch, {"action": "status"})
-            if not (state["hasDocument"] or args.get("key") or args.get("campaign") or args.get("mode") == "palette"):
+            if not (state["hasDocument"] or args.get("key") or args.get("module") or args.get("campaign") or args.get("mode") == "palette"):
                 raise ValueError(NO_DOCUMENT)
             if "operations" in args or "session" in args or "revision" in args:
                 if args.get("session") != state["session"] or args.get("revision") != state["revision"]:

@@ -90,6 +90,7 @@ const app = {
   canPaste: () => !!(app.copying || app.scene?.clipboard),
   importFile,
   stow: dlg.stow,
+  modules: dlg.modules,
   switchScope,
   getIds: () => [...view.selection],
   left: 'parts',
@@ -942,6 +943,8 @@ async function action(a, el) {
   if (a === 'select-results') return select(app.results || [])
   if (a === 'all') return select(view.order.filter((e) => view.selectable(e)).map((e) => e.id))
   if (a === 'copy-selection' && e) return copySelection(ids)
+  if (a === 'save-module' && e) return dlg.saveModule(ids)
+  if (a === 'modules') return dlg.modules()
   if (a === 'paste-in-place') return paste()
   if (a === 'copy-info' && e) return copyText(JSON.stringify(await call('inspect', { ids }), null, 2))
   if (a === 'duplicate' && e)

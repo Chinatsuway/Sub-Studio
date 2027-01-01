@@ -23,7 +23,8 @@ import {
   blobFrom64,
 } from './ui.js'
 import { call, guard } from './client.js'
-import { modes } from './view.js'
+import { modes, snapshot } from './view.js'
+import { Art } from './art.js'
 import { modLoader } from './mods.js'
 import { initSaveFields, saveFields } from './save-options.js'
 
@@ -44,6 +45,111 @@ function on(selector, run) {
 }
 export function initDialogs(editor) {
   app = editor
+}
+export function saveModule(ids) {
+  const stamp = guard(app.scene)
+  dialog('存为组合', `<label class="field">组合名称<input id="module-name" maxlength="30" autofocus></label>
+    <label class="field">备注<input id="module-description" maxlength="240"></label>`, cancel + ok('保存', 'save'))
+  $('#module-name').focus()
+  on('#confirm', async () => {
+    const name = $('#module-name').value.trim()
+    if (!name) throw Error('请填写组合名称')
+    const result = await call('module_save', {
+      ...stamp, ids, name, description: $('#module-description').value.trim(), dryRun: false,
+    })
+    close()
+    const excluded = result.externalWires ? ` · 已排除 ${result.externalWires} 根外接线` : ''
+    toast(`已保存「${name}」${excluded}`, false, 'boxes')
+  })
+}
+
+export async function modules(point) {
+  const base = app.scene
+  const [x, y] = point || [Math.round(app.view.cx), Math.round(app.view.cy)]
+  const { items, warnings } = await call('module_list')
+  const ids = app.getIds()
+  const save = ids.some((id) => !app.view.byId[id].wire) ? actionBtn('save-module', 'plus', '保存所选') : ''
+  const actions = save + '<i class="spacer"></i>' + cancel + ok('插入', 'plus')
+  const list = `<div class="module-list">
+      ${searchBox('module-filter', '搜索组合')}
+      <div class="scroll" role="listbox" aria-label="已保存的组合"></div>
+    </div>
+    <div class="module-preview">
+      <div class="scan-window lib-stage"></div>
+      <div class="row"><strong class="truncate"></strong>
+        <button id="remove-module" title="删除组合" aria-label="删除组合">${icon('trash-2', 15)}</button></div>
+      <p hidden></p>
+    </div>`
+  const body = items.length ? `<div class="module-layout">${list}</div>` : empty('组合库为空', 'boxes')
+  dialog('组合库', body + warnings.map((w) => `<p class="notice">${esc(w)}</p>`).join(''), actions, 'module-library')
+  const submit = $('#confirm')
+  submit.disabled = true
+  if (!items.length) return
+  const rows = $('.module-list .scroll'), preview = $('.module-preview'), search = $('#module-filter')
+  const stage = preview.querySelector('.lib-stage')
+  const art = new Art()
+  let current
+  async function select(row) {
+    const next = row && items[+row.dataset.index]
+    rows.querySelector('[aria-selected=true]')?.setAttribute('aria-selected', 'false')
+    row?.setAttribute('aria-selected', 'true')
+    preview.hidden = !next
+    if (next === current) return
+    current = next
+    submit.disabled = true
+    stage.replaceChildren()
+    if (!next) return
+    preview.querySelector('strong').textContent = next.name
+    const note = preview.querySelector('p')
+    note.textContent = next.description
+    note.hidden = !next.description
+    const scene = await call('module_get', { name: next.name, scene: true })
+    if (current !== next || !stage.isConnected) return
+    if (scene.module.token !== next.token) throw Error('组合已变化，请重新打开组合库。')
+    const kinds = new Set(scene.entities.map((e) => e.kind))
+    const mode = next.wires ? 'wires' : kinds.has('WayPoint') ? 'paths' : kinds.has('Hull') ? 'rooms' : 'design'
+    const shot = await snapshot(scene, app.catalog, { mode, width: 900, height: 540, rulers: false, pad: 0.1 }, art)
+    if (current !== next || !stage.isConnected) return
+    const image = new Image()
+    image.alt = next.name
+    image.src = 'data:image/png;base64,' + shot.png
+    stage.replaceChildren(image)
+    submit.disabled = false
+  }
+  function filter() {
+    const q = search.value.trim().toLowerCase()
+    rows.innerHTML = items.map((item, i) => {
+      if (!`${item.name} ${item.description} ${item.source}`.toLowerCase().includes(q)) return ''
+      const count = `${item.count} 个对象` + (item.wires ? ` · ${item.wires} 根电线` : '')
+      return `<button class="library-entry" role="option" data-index="${i}">
+        ${icon(item.wires ? 'cpu' : 'boxes')}<span class="lib-name"><strong class="truncate">${esc(item.name)}</strong>
+        <span class="tiny">${count}</span></span></button>`
+    }).join('') || empty('没有匹配的组合')
+    return select(rows.querySelector('[data-index]'))
+  }
+  rows.onclick = (ev) => {
+    const row = ev.target.closest('[data-index]')
+    if (row) app.run(() => select(row))
+  }
+  search.oninput = () => app.run(filter)
+  on('#remove-module', () => {
+    const { name, token } = current
+    dialog('删除组合', `<p>删除「${esc(name)}」？</p>`, cancel + ok('删除', 'trash-2'))
+    $('#modal .dialog-actions [data-action=close]').focus()
+    on('#confirm', async () => {
+      await call('module_delete', { name, token, dryRun: false })
+      await modules(point)
+    })
+  })
+  on('#confirm', async () => {
+    const { name, token } = current
+    await app.edit([{ op: 'paste', module: name, token, x, y }], '插入组合 · ' + name, {
+      expected: base, selectPasted: true,
+    })
+    close()
+  })
+  search.focus()
+  await filter()
 }
 function confirmAction(title, text, btn, run) {
   dialog(title, `<p>${esc(text)}</p>`, cancel + ok(btn))

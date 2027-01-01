@@ -11,10 +11,11 @@ async function readScene(options) {
     const response = await fetch('/api/campaign/' + encodeURIComponent(options.campaign))
     return readResponse(response)
   }
-  if (options.key && (options.operations || options.mode === 'palette'))
-    throw Error('预览蓝图库中的文件时不能传入编辑操作或部件图集')
+  if ((options.key && options.module) || ((options.key || options.module) && (options.operations || options.mode === 'palette')))
+    throw Error('请单独预览蓝图库文件或组合')
   const trace = options.mode === 'trace' ? { ids: options.ids, pin: options.pin } : undefined
   if (options.key) return call('peek', { key: options.key, trace })
+  if (options.module) return call('module_get', { name: options.module, scene: true, trace })
   return call('scene', {
     trace,
     operations: options.operations,

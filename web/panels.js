@@ -399,7 +399,9 @@ function updateParts(preserve = false) {
         ? '筛选结果'
         : '常用优先'
   $('.part-count').innerHTML =
-    `<code>${num(list.length)}</code><span>${title}</span><i class="spacer"></i><button data-filter-btn="hidden" aria-pressed="${filters.hidden}" title="包含游戏编辑器隐藏的部件">${icon(filters.hidden ? 'eye' : 'eye-off', 14)}${filters.hidden ? '含隐藏项' : '隐藏项'}</button>`
+    `<code>${num(list.length)}</code><span>${title}</span><i class="spacer"></i>
+      <button data-action="modules">${icon('boxes', 14)}组合库</button>
+      <button data-filter-btn="hidden" aria-pressed="${filters.hidden}" title="包含游戏编辑器隐藏的部件">${icon(filters.hidden ? 'eye' : 'eye-off', 14)}${filters.hidden ? '含隐藏项' : '隐藏项'}</button>`
   if (!preserve) filters.size = 72
   const scroll = preserve ? container.scrollTop : 0
   function paint() {
