@@ -414,6 +414,57 @@ function cancel() {
   else if (view.mode !== 'design') mode('design')
   else select([])
 }
+const panelLimit = () => innerWidth <= 740 ? 0 : innerWidth <= 960 ? 1 : 2
+let focusLayout, layoutLimit
+function toggleFocus(reset = false) {
+  const studio = $('#studio')
+  const button = $('[data-action=panels]')
+  const active = !focusLayout
+  if (active) {
+    focusLayout = {
+      left: app.left, right: app.right,
+      hideLeft: studio.classList.contains('no-left'),
+      hideRight: studio.classList.contains('no-right'),
+      cx: view.cx, cy: view.cy, zoom: view.zoom, autoFit: app.autoFit,
+      selection: app.getIds(), device: app.device, anchor: $('#device').anchor,
+    }
+    app.autoFit = false
+    app.device = null
+    $('#device').hidden = true
+    studio.classList.add('no-left', 'no-right')
+    $('[data-action=inspect-panel]').setAttribute('aria-expanded', 'false')
+  } else {
+    const saved = focusLayout
+    focusLayout = null
+    // A breakpoint change may arrive after Tab has already restored this width.
+    layoutLimit = panelLimit()
+    studio.classList.toggle('no-left', saved.hideLeft || !layoutLimit)
+    studio.classList.toggle('no-right', saved.hideRight || layoutLimit === 1 && !saved.hideLeft)
+    if (!reset) {
+      view.cx = saved.cx
+      view.cy = saved.cy
+      view.zoom = saved.zoom
+      app.autoFit = saved.autoFit
+      view.selection = new Set(saved.selection.filter(available))
+      app.device = saved.device && view.selection.has(saved.device.id) ? saved.device : null
+      $('#device').anchor = saved.anchor
+      app.left = saved.left
+      app.right = saved.right
+    }
+  }
+  studio.classList.toggle('canvas-focus', active)
+  button.setAttribute('aria-pressed', String(active))
+  button.title = active ? '退出专注模式 (Tab)' : '画布专注模式 (Tab)'
+  button.setAttribute('aria-label', active ? '退出专注模式' : '画布专注模式')
+  button.innerHTML = active ? icon('x') + '退出专注 · Tab' : icon('expand')
+  $(active ? '#focus-controls' : '#zoom').append(button)
+  if (reset) return
+  if (!active) {
+    renderLeft()
+    renderRight(true)
+  }
+  board.focus({ preventScroll: true })
+}
 function expand(which) {
   const el = $('#studio')
   el.classList.remove('no-' + which)
@@ -446,7 +497,7 @@ function select(ids, { focus = false, keepTab = false, device = null } = {}) {
     view.focus(valid)
     app.autoFit = false
   }
-  if (valid.length && !device && innerWidth > 960) expand('right')
+  if (!focusLayout && valid.length && !device && innerWidth > 960) expand('right')
   app.selectionCoverage?.()
   if (app.right === 'checks') renderDevice(app)
   else renderRight()
@@ -491,6 +542,7 @@ async function refresh(force = false, opts = {}) {
     art.clear()
     clearArt()
   }
+  if (reset && focusLayout) toggleFocus(true)
   app.scene = s
   $('#studio').classList.toggle('empty-workspace', !s.hasDocument)
   $('#start-screen').hidden = s.hasDocument
@@ -855,10 +907,16 @@ async function action(a, el) {
     if ($('#studio').classList.contains('no-' + a)) expand(a)
     else $('#studio').classList.add('no-' + a)
   }
-  if (a === 'panels') {
-    const hidden = !$('#studio').classList.contains('no-left') || !$('#studio').classList.contains('no-right')
-    $('#studio').classList.toggle('no-left', hidden)
-    $('#studio').classList.toggle('no-right', hidden || innerWidth <= 960)
+  if (a === 'panels') toggleFocus()
+  if (a === 'inspect-panel') {
+    const open = $('#studio').classList.contains('no-right')
+    if (open) {
+      app.right = 'inspect'
+      expand('right')
+      renderRight(true)
+    } else $('#studio').classList.add('no-right')
+    el.setAttribute('aria-expanded', String(open))
+    board.focus({ preventScroll: true })
   }
   if (a === 'reset-layers') {
     view.hidden.clear()
@@ -1078,15 +1136,20 @@ function events() {
   dlg.initDialogs(app)
   new ResizeObserver(resize).observe(board)
   function compact() {
-    if (innerWidth <= 960) $('#studio').classList.add('no-right')
-    if (innerWidth <= 740) $('#studio').classList.add('no-left')
+    const limit = panelLimit()
+    if (layoutLimit === limit) return
+    layoutLimit = limit
+    const studio = $('#studio')
+    if (focusLayout) {
+      if (limit < 2 && !studio.classList.contains('no-right')) studio.classList.add('no-left')
+      return
+    }
+    studio.classList.toggle('no-right', limit < 2)
+    studio.classList.toggle('no-left', !limit)
   }
   compact()
   for (const limit of [740, 960])
-    matchMedia('(max-width:' + limit + 'px)').addEventListener('change', () => {
-      $('#studio').classList.remove('no-left', 'no-right')
-      compact()
-    })
+    matchMedia('(max-width:' + limit + 'px)').addEventListener('change', compact)
 }
 async function sync() {
   if (!app.busy && app.scene) {

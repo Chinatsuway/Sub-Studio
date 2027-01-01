@@ -107,7 +107,7 @@
         <button data-action="actual" title="原始大小" id="percent">100%</button>
         <button data-action="in" title="放大"><i data-icon="plus"></i></button>
         <button data-action="fit" title="适应全图 (Home)"><i data-icon="maximize"></i></button>
-        <button data-action="panels" title="切换面板 (Tab)"><i data-icon="expand"></i></button>
+        <button data-action="panels" title="画布专注模式 (Tab)" aria-label="画布专注模式" aria-keyshortcuts="Tab" aria-pressed="false"><i data-icon="expand"></i></button>
       </div>
       <div id="tip" hidden></div>
     </div>
@@ -129,6 +129,9 @@
     <div class="navigation-footer"><button type="button" data-pan-switch aria-label="WASD 移动视野"></button><button data-action="help" title="查看快捷键 (F1 / ?)" aria-keyshortcuts="F1 ?"><i data-icon="keyboard"></i><span>快捷键</span></button></div>
   </footer>
   <section id="device" role="region" aria-labelledby="device-title" hidden></section>
+  <div id="focus-controls" class="float">
+    <button data-action="inspect-panel" aria-controls="right" aria-expanded="false"><i data-icon="panel-right"></i>属性</button>
+  </div>
 </div>
 <div id="popup" hidden></div>
 <div id="toast" role="status" aria-live="polite" hidden></div>

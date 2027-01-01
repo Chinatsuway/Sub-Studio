@@ -921,6 +921,35 @@ footer button {
   color: var(--muted);
   font-size: 11px;
 }
+#focus-controls {
+  display: none;
+}
+#studio.canvas-focus {
+  --head: 0px;
+  --bar: 0px;
+  --foot: 0px;
+}
+.canvas-focus :is(header, footer, .bar, #zoom, #view-menu button, #canvas-stamp, #wire-palette),
+.canvas-focus #view-menu:has(#light-status[hidden]) {
+  display: none;
+}
+.canvas-focus #focus-controls {
+  display: flex;
+  position: fixed;
+  right: 12px;
+  bottom: 12px;
+  z-index: 32;
+}
+.canvas-focus #focus-controls [data-action='panels'] {
+  background: var(--ink);
+  color: var(--surface);
+}
+.canvas-focus #right {
+  padding-bottom: 54px;
+}
+.canvas-focus aside .tabs {
+  height: 42px;
+}
 #studio.no-left {
   --left: 0px;
 }

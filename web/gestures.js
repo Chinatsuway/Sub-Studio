@@ -1017,9 +1017,9 @@ export function gestures(app) {
             '？': 'help',
             '/': 'search',
           }[key]
-      if (key === 'tab' && ev.target === board) {
+      if (key === 'tab' && !cmd && !ev.shiftKey && ev.target === board) {
         ev.preventDefault()
-        app.action('panels')
+        if (!ev.repeat && !drag) app.action('panels')
         return
       }
       if (a) {
