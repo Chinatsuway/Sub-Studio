@@ -4,6 +4,8 @@
 
 [**下载 Windows x64 版**](https://github.com/lym23312/Sub-Studio/releases/latest/download/SubStudio-win-x64.zip) · [使用说明](desktop/使用说明.txt) · [开发与测试](docs/DEVELOPMENT.md)
 
+<p><img src="docs/qq.svg" width="22" height="22" align="middle" alt=""> QQ 群 <strong>1131992894</strong>　欢迎进群交流<img src="docs/chat.gif" width="20" height="16" align="middle" alt=""></p>
+
 电脑上需要装好《潜渊症》。完整解压后，双击 `SubStudio.exe`。
 
 ![生成舱室和路径点，反查供电线路，试装炮塔看射界](docs/blueprint.webp)
