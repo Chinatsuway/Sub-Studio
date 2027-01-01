@@ -29,7 +29,7 @@ import {
   tipEvent,
 } from './ui.js'
 import { call } from './client.js'
-import { Art, color, lightSettings, rotationOf, storedRect } from './art.js'
+import { Art, color, lightSettings, rotationOf, storedRect, variableAppearance } from './art.js'
 import { angleDelta, arcOperation, limitsAt } from './turret.js'
 import { degrees, previewSelection } from './transform.js'
 import { clamp } from './math.js'
@@ -59,6 +59,7 @@ const filters = {
 }
 const favs = new Set(JSON.parse(localStorage.getItem('substudio.favorites') || '[]'))
 const getPref = (k) => app.catalog.prefabs[k]
+const appearanceNotice = '<div class="notice">游戏会重新选择装饰或调整其位置、角度和大小。预览不代表最终外观。</div>'
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
 function reveal(node, from, duration) {
   if (!reducedMotion.matches && !document.documentElement.dataset.agent)
@@ -119,7 +120,7 @@ export function initializePanels(editor) {
     const p = getPref(node.dataset.prefab)
     tipEvent(
       node,
-      `<strong>${esc(p.name)}</strong>${esc(p.sourceName || '')}<code>${esc(p.identifier)}</code>${p.description ? '<p>' + esc(p.description.slice(0, 120)) + '</p>' : ''}${p.width} × ${p.height} px · ${esc(category[p.category] || p.category)}<small>${esc(p.custom ? '自定义贴图' : p.package)}</small>`
+      `<strong>${esc(p.name)}</strong>${esc(p.sourceName || '')}<code>${esc(p.identifier)}</code>${p.description ? '<p>' + esc(p.description.slice(0, 120)) + '</p>' : ''}${p.width} × ${p.height} px · ${esc(category[p.category] || p.category)}<small>${esc(p.custom ? '自定义贴图' : p.package)}</small>${variableAppearance(p) ? appearanceNotice : ''}`
     )
   })
   left.addEventListener('pointerout', (ev) => {
@@ -333,7 +334,8 @@ function drawIcons() {
     const g = c.getContext('2d')
     g.scale(ratio, ratio)
     g.imageSmoothingQuality = 'high'
-    art.icon(g, p, 4, 3, w - 8, h - 6)
+    const item = (p.decorations || p.attachedSprite) && view.byId[c.dataset.picId]
+    art.icon(g, p, 4, 3, w - 8, h - 6, item)
   }
 }
 export function renderLeft() {
@@ -642,6 +644,7 @@ function transformButtons(canRotate = true) {
 }
 function many(list) {
   return `<div class="pad stack selection-overview"><h2>已选 <b>${num(list.length)}</b> 个对象</h2>${buttons()}
+    ${list.some((e) => variableAppearance(getPref(e.key), e)) ? appearanceNotice : ''}
     ${selectionTools(app, list)}
     ${list.length === 2 && list.every(canOpenDevice) ? button('device-pair', 'panel-right', '并排查看', '并排查看 (E)', 'outline') : ''}
     ${list.some((e) => !e.parent && !e.wire) ? transformButtons() : ''}
@@ -940,9 +943,10 @@ function single(e) {
     ? `<div class="pad stack">${e.endpoints.map((t) => terminal(view, t)).join('')}${button('route', 'route', '编辑线路节点', '', 'outline')}</div>`
     : ''
   return `<div class="inspected" data-entity="${e.id}">
-    <div class="pad stack inspection-head"><div class="row entity-title"><div class="entity-pic">${visual ? '<canvas data-pic="' + esc(e.key) + '"></canvas>' : icon(icons[e.kind], 27)}</div>
+    <div class="pad stack inspection-head"><div class="row entity-title"><div class="entity-pic">${visual ? '<canvas data-pic="' + esc(e.key) + '" data-pic-id="' + e.id + '"></canvas>' : icon(icons[e.kind], 27)}</div>
     <div><h2>${esc(e.name)}</h2><code title="${esc(e.identifier || e.kind)}"><b>#${e.id}</b> ${esc(e.identifier || e.kind)}</code></div></div>
     <div class="source-line"><span>${esc(getPref(e.key)?.custom ? '自定义贴图' : e.package || kinds[e.kind])}</span>${e.room ? `<span>${esc(view.byId[e.room]?.name)} #${e.room}</span>` : ''}</div>
+    ${variableAppearance(getPref(e.key), e) ? appearanceNotice : ''}
     ${buttons()}${pos}
     ${!e.parent && !app.device && canOpenDevice(e) ? button('device-open', instrumentKind(e) ? 'sliders-horizontal' : 'box', instrumentKind(e) ? '打开仪表' : '打开设备', '使用设备 (E)', 'outline') : ''}
     ${visual && !e.wire && !e.parent ? transformButtons(canRotate) : ''}
@@ -1170,6 +1174,7 @@ export function renderRight(preserve = false) {
     const p = getPref(app.prefab)
     node.innerHTML = `<div class="pad stack preview-part"><div class="preview-pic"><canvas data-pic="${esc(p.key)}"></canvas></div>
     <div><h2>${esc(p.name)}</h2><code>${esc(p.identifier)}</code></div>
+    ${variableAppearance(p) ? appearanceNotice : ''}
     <div class="preview-meta"><strong>${p.width} × ${p.height} px</strong><small>${esc(p.custom ? '自定义贴图' : p.package)}</small></div>
     ${p.description ? '<p>' + esc(p.description) + '</p>' : ''}
     ${button('select', 'x', '取消放置', '', 'outline')}</div>`

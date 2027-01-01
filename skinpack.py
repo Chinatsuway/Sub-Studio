@@ -301,7 +301,7 @@ def _make(catalog, base_key, content, name, saved_id=None):
         prefab = deepcopy(base)
         original = catalog.definitions[base_key]
         prefab["sprite"].update(texture=identifier, src=[0, 0, w, h])
-        for key in ("broken", "containedSprites", "decorations"):
+        for key in ("broken", "containedSprites", "attachedSprite", "previewAttached", "decorations"):
             prefab.pop(key, None)
         texture = _texture(identifier, w, h)
         if prefab["kind"] == "Item":

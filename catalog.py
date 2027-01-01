@@ -821,25 +821,56 @@ class Catalog:
         if is_item and info.get("lights") and "light" not in _csv(info["tags"]):
             info["tags"] = ",".join([*_csv(info["tags"]), "light"])
 
+    def _decoration(self, spec, child, attrs):
+        attached = None
+        for condition in child:
+            if condition.tag.lower() not in ("isactiveconditional", "conditional"):
+                continue
+            fields = _fields(condition)
+            if (
+                condition.tag.lower() != "isactiveconditional"
+                or fields.get("targetitemcomponent", "").lower() != "holdable"
+                or fields.get("attached", "").lower() not in ("true", "false")
+                or len(fields) != 2
+            ):
+                return None
+            attached = _yes(fields["attached"])
+        sprite = self._sprite(spec, child)
+        if not sprite:
+            return None
+        if attached is not None:
+            sprite["attached"] = attached
+        sprite.update(
+            offset=_vector(attrs.get("offset")),
+            rotation=_number(attrs.get("rotation")),
+            scale=_number(attrs.get("scale"), 1),
+        )
+        offset = _vector(attrs.get("randomoffset"))
+        if any(offset):
+            sprite["randomOffset"] = offset
+        for key in ("Rotation", "Scale"):
+            low, high = _vector(attrs.get("random" + key.lower()))
+            if low != high:
+                sprite["random" + key] = [low, high]
+            elif low:
+                if key == "Rotation":
+                    sprite["rotation"] += low
+                else:
+                    sprite["scale"] = low
+        return sprite
+
     def _overlays(self, info, spec, element):
-        groups = set()
+        groups = defaultdict(list)
         for child in element:
             tag = child.tag.lower()
             if tag == "decorativesprite":
-                if any(e.tag.lower() in ("isactiveconditional", "conditional") for e in child):
-                    continue
                 a = _fields(child)
+                sprite = self._decoration(spec, child, a)
                 group = _number(a.get("randomgroupid"))
                 if group > 0:
-                    if group in groups:
-                        continue
-                    groups.add(group)
-                if sprite := self._sprite(spec, child):
-                    sprite.update(
-                        offset=_vector(a.get("offset")),
-                        rotation=_number(a.get("rotation")),
-                        scale=_number(a.get("scale"), 1),
-                    )
+                    # The game indexes the original slots before testing conditions, including empty slots.
+                    groups[group].append(sprite)
+                if sprite:
                     info.setdefault("decorations", []).append(sprite)
             elif tag == "brokensprite":
                 if sprite := self._sprite(spec, child):
@@ -854,9 +885,14 @@ class Catalog:
                 a = _fields(child)
                 ids = _csv(a.get("allowedcontaineridentifiers", ""))
                 tags = _csv(a.get("allowedcontainertags", ""))
-                if (ids or tags) and (sprite := self._sprite(spec, child)):
-                    sprite.update(ids=ids, tags=tags)
-                    info.setdefault("containedSprites", []).append(sprite)
+                attached = _yes(a.get("usewhenattached", ""))
+                if (ids or tags or attached) and (sprite := self._sprite(spec, child)):
+                    if attached and "attachedSprite" not in info:
+                        sprite["decorationBehavior"] = a.get("decorativespritebehavior", "").lower()
+                        info["attachedSprite"] = sprite
+                    if ids or tags:
+                        sprite.update(ids=ids, tags=tags)
+                        info.setdefault("containedSprites", []).append(sprite)
             elif tag == "door":
                 a = _fields(child)
                 info["door"] = {
@@ -921,3 +957,17 @@ class Catalog:
                         containedSpriteDepths=[_number(v) for v in _csv(a.get("containedspritedepths", ""))],
                     )
                 info.setdefault("containers", []).append(container)
+        for members in groups.values():
+            if len(members) > 1:
+                for index, sprite in enumerate(members):
+                    if sprite:
+                        sprite["choice"] = [index, len(members)]
+        if "attachedSprite" in info or "decorations" in info:
+            holdable = _child(element, "holdable")
+            if holdable is not None:
+                fields = _fields(holdable)
+                info["previewAttached"] = (
+                    _yes(fields.get("attachable", ""))
+                    and _yes(fields.get("attachedbydefault", "true"))
+                    and not fields.get("attachasidentifier")
+                )

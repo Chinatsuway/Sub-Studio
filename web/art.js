@@ -1,4 +1,4 @@
-import { rotate, smoothStep } from './math.js'
+import { lerp, randomSequence, rotate, smoothStep } from './math.js'
 
 const RAD = Math.PI / 180
 const WHITE = [255, 255, 255, 255]
@@ -226,6 +226,21 @@ export function rotationOf(e, p) {
   return fx !== fy ? -angle : angle
 }
 
+function visibleDecorations(p, attached) {
+  const behavior = p.attachedSprite?.decorationBehavior
+  if (behavior === (attached ? 'hidewhenvisible' : 'hidewhennotvisible')) return
+  return p.decorations
+}
+
+export function variableAppearance(p, e) {
+  if (!p?.decorations || e?.parent) return false
+  const attached = !!(e ? e.attached : p.previewAttached)
+  return visibleDecorations(p, attached)?.some(
+    (d) => (d.attached == null || d.attached === attached) &&
+      (d.choice || d.randomOffset || d.randomRotation || d.randomScale)
+  )
+}
+
 function parts(e, p, prefabs, contentsById, lights) {
   const a = e.attrs || {}
   const [left, y, w, h] = e.rect
@@ -272,7 +287,9 @@ function parts(e, p, prefabs, contentsById, lights) {
     : ONE
   const offset = structure ? pair(a.TextureOffset ?? a.textureoffset) : ZERO
   const condition = flag(a.FakeBroken) ? 0 : Number(a.conditionpercentage ?? 100)
-  const relDepth = (sprite) => depth + sprite.depth - p.sprite.depth
+  const attached = !e.parent && !!(e.id ? e.attached : p.previewAttached)
+  const active = (attached && p.attachedSprite) || p.sprite
+  const relDepth = (sprite) => depth + sprite.depth - active.depth
 
   function add(
     sprite,
@@ -339,8 +356,8 @@ function parts(e, p, prefabs, contentsById, lights) {
     }
   }
 
-  let main = p.sprite
-  if (condition < 100) {
+  let main = active
+  if (condition < 100 && active === p.sprite) {
     for (const broken of p.broken ?? []) {
       if (condition > broken.maxCondition) continue
       if (!broken.fadeIn) {
@@ -371,13 +388,26 @@ function parts(e, p, prefabs, contentsById, lights) {
   if (tiled) tile(main, depth, tint, cx + dx * scale, cy + dy * scale)
   else add(main, depth, cx + dx * scale, cy + dy * scale)
 
-  for (const d of p.decorations ?? []) {
-    const [ox, oy] = d.offset || ZERO
-    const [x, y] = rotate(ox * scale * (fx ? -1 : 1), oy * scale * (fy ? 1 : -1), rotation)
-    const size = scale * (d.scale ?? 1)
-    const rgba = structure ? tint : multiply(tint, d.color)
-    if (!structure && tiled) tile(d, relDepth(d), rgba, cx + x, cy + y)
-    else add(d, relDepth(d), cx + x, cy + y, rotation + (d.rotation || 0) * RAD, size, size, fx, fy, rgba)
+  const decorations = p.decorations && visibleDecorations(p, attached)
+  if (decorations) {
+    // Only the group index follows the game. The unsaved jitter is a stable illustration.
+    let sample
+    for (const d of decorations) {
+      if (d.choice && e.id % d.choice[1] !== d.choice[0]) continue
+      if (d.attached != null && d.attached !== attached) continue
+      let [ox, oy] = d.offset
+      if (d.randomOffset || d.randomScale || d.randomRotation) sample ??= randomSequence((e.id + 1) * 16807)
+      if (d.randomOffset) {
+        ox += (sample() * 2 - 1) * d.randomOffset[0]
+        oy += (sample() * 2 - 1) * d.randomOffset[1]
+      }
+      const [x, y] = rotate(ox * scale * (fx ? -1 : 1), oy * scale * (fy ? 1 : -1), rotation)
+      const size = scale * (d.randomScale ? lerp(...d.randomScale, sample()) : d.scale)
+      const turn = d.rotation + (d.randomRotation ? lerp(...d.randomRotation, sample()) : 0)
+      const rgba = structure ? tint : multiply(tint, d.color)
+      if (!structure && tiled) tile(d, relDepth(d), rgba, cx + x, cy + y)
+      else add(d, relDepth(d), cx + x, cy + y, rotation + turn * RAD, size, size, fx, fy, rgba)
+    }
   }
 
   if (p.ladder) {
@@ -902,7 +932,7 @@ export class Art {
     this.paint(ctx, this.compose(entities, prefabs, contentsById))
   }
 
-  icon(ctx, prefab, x, y, w, h) {
+  icon(ctx, prefab, x, y, w, h, entity) {
     const sprite = prefab?.icon || prefab?.sprite
     if (!sprite || !(sprite.src[2] > 0 && sprite.src[3] > 0)) {
       ctx.save()
@@ -911,10 +941,10 @@ export class Art {
       ctx.restore()
       return
     }
-    if (!prefab.icon && (prefab.door || prefab.turret || prefab.ladder || prefab.decorations?.length)) {
-      const rect = [0, 0, prefab.width, prefab.height]
-      const list = parts({ id: 0, kind: prefab.kind, rect }, prefab).sort(compare)
-      const [left, top, width, height] = boundsOf(list, rect)
+    if (!prefab.icon && (prefab.door || prefab.turret || prefab.ladder || prefab.decorations || prefab.attachedSprite)) {
+      const item = entity || { id: 0, kind: prefab.kind, rect: [0, 0, prefab.width, prefab.height] }
+      const list = parts(item, prefab).sort(compare)
+      const [left, top, width, height] = boundsOf(list, item.rect)
       const scale = Math.min(w / width, h / height)
       ctx.save()
       ctx.translate(x + w / 2, y + h / 2)

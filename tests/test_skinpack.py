@@ -99,6 +99,8 @@ class SkinPackTests(unittest.TestCase):
         self.assertEqual(skin.prefab["sprite"]["origin"], [0.3, 0.7])
         self.assertEqual(skin.prefab["sprite"]["src"], [0, 0, 32, 16])
         self.assertEqual(skin.prefab["icon"]["texture"], skin.identifier)
+        self.assertNotIn("attachedSprite", skin.prefab)
+        self.assertNotIn("decorations", skin.prefab)
         self.assertTrue(skin.prefab["hidden"])
         for key in ("minScale", "maxScale", "scale", "width", "height", "tags"):
             self.assertEqual(skin.prefab[key], c.prefabs["testpump"][key])

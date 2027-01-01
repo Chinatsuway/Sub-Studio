@@ -601,6 +601,70 @@ class EditorTests(unittest.TestCase):
             p.locator("[data-light-level]").click()
         self.assertGreater(int(self.inspect(205)["attrs"]["AmbientLight"].split(",")[-1]), 100)
 
+    def test_random_decorations_and_planter_contents(self):
+        p = self.page
+        self.call("new", name="随机装饰", kind="Player", discard=True)
+        keys = ["diamond", "chalcopyrite", "elastinplant", "op_gardenplanter2"]
+        warning = "预览不代表最终外观"
+        for key in keys:
+            p.locator("#part-search").fill(key)
+            part = p.locator(f'[data-prefab="{key}"]')
+            part.hover()
+            self.assertIn(warning, p.locator("#tip").inner_text())
+            part.click()
+            self.assertIn(warning, p.locator(".preview-part").inner_text())
+        ids = self.add_entities(
+            *(dict(op="add", identifier=key, x=x, y=300 - i * 200)
+              for i, key in enumerate(keys) for x in (-100, 100))
+        )
+        planter, seed = self.add_entities(
+            dict(op="add", identifier="smallplanter", x=600, y=50),
+            dict(op="add", identifier="saltvineseed", x=700, y=50),
+        )
+        self.add_entities(dict(op="contain", id=seed, container=planter, slot=0))
+        for entity in ids[::2]:
+            self.call("focus", ids=[entity], mode="design")
+            self.assertIn(warning, p.locator(".inspected").inner_text())
+        self.call("focus", ids=[planter], mode="design")
+        self.assertNotIn(warning, p.locator(".inspected").inner_text())
+        self.assertEqual(self.inspect(ids[-1])["containers"], [])
+
+        def artwork():
+            self.call("focus", ids=[], mode="clean", rect=[-400, 400, 800, 800])
+            p.mouse.move(0, 0)
+            p.evaluate("SubStudio.ready()")
+            return self.board.evaluate("canvas => canvas.toDataURL()")
+
+        before = artwork()
+        x, y = self.screen([0, 0])
+        p.mouse.move(x, y)
+        p.mouse.down(button="middle")
+        p.mouse.move(x + 80, y - 40, steps=3)
+        p.mouse.up(button="middle")
+        zoom = self.state()["zoom"]
+        p.mouse.wheel(0, -240)
+        p.wait_for_function("z => SubStudio.state().zoom > z", arg=zoom)
+        self.add_entities(dict(op="move", ids=[planter], dx=50, dy=0))
+        self.assertTrue(before == artwork(), "移动视图或无关对象改变了装饰")
+        self.call("save")
+        entry = next(v for v in self.call("library", source="project")["items"] if v["name"] == "随机装饰")
+        self.call("open", key=entry["key"], discard=True)
+        self.assertEqual(self.inspect(planter)["containers"][0]["slots"][0], [seed])
+        self.assertTrue(before == artwork(), "重新打开相同蓝图后预览发生变化")
+        shot = p.evaluate("SubStudio.snapshot({mode:'clean', width:400, height:800, rect:[-170,400,400,800]})")
+        self.assertFalse(shot["failed"])
+        with Image.open(BytesIO(base64.b64decode(shot["png"]))) as image:
+            for i, key in enumerate(keys):
+                y = i * 200
+                left = image.crop((0, y, 200, y + 200))
+                right = image.crop((200, y, 400, y + 200))
+                self.assertNotEqual(left, right, key)
+        (cabinet,) = self.add_entities(dict(op="add", identifier="mediumwindowedsteelcabinet", x=500, y=50))
+        self.add_entities(dict(op="contain", id=ids[0], container=cabinet, slot=0))
+        self.add_entities(dict(op="contain", id=ids[0], container=None))
+        self.call("focus", ids=[ids[0]], mode="design")
+        self.assertNotIn(warning, p.locator(".inspected").inner_text())
+
     def test_export_png_from_preview(self):
         page = self.page
         page.locator('[data-action="export"]').click()
