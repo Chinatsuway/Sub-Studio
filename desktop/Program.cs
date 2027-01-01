@@ -138,8 +138,26 @@ internal sealed class EditorWindow : Form
             using (deferral)
             using (var dialog = new SaveFileDialog { FileName = Path.GetFileName(e.ResultFilePath) })
             {
-                if (dialog.ShowDialog(this) == DialogResult.OK) e.ResultFilePath = dialog.FileName;
-                else e.Cancel = true;
+                var core = browser.CoreWebView2;
+                if (dialog.ShowDialog(this) != DialogResult.OK)
+                {
+                    e.Cancel = true;
+                    core.PostWebMessageAsString("download-cancelled");
+                    return;
+                }
+                e.ResultFilePath = dialog.FileName;
+                var download = e.DownloadOperation;
+                download.StateChanged += ReportResult;
+                void ReportResult(object? sender, object args)
+                {
+                    if (download.State == CoreWebView2DownloadState.InProgress) return;
+                    download.StateChanged -= ReportResult;
+                    if (IsDisposed || core.Source != address.AbsoluteUri) return;
+                    if (download.State == CoreWebView2DownloadState.Completed)
+                        core.PostWebMessageAsJson(System.Text.Json.JsonSerializer.Serialize(
+                            new { downloadPath = download.ResultFilePath }));
+                    else core.PostWebMessageAsString("download-failed");
+                }
             }
         });
     }

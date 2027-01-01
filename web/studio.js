@@ -953,6 +953,9 @@ function desktopClose() {
   )
   host.addEventListener('message', (ev) => {
     if (ev.data === 'request-close') run(() => closeDocument(host))
+    if (ev.data === 'download-cancelled') toast('已取消导出', false, 'x')
+    if (ev.data === 'download-failed') toast('导出失败，请检查保存位置并重试。', true)
+    if (ev.data?.downloadPath) toast('文件已保存 · ' + ev.data.downloadPath)
     if (!$('#modal[open] #choose-folder')) return
     if (ev.data === 'campaign-not-unique') notifyError(Error('请选中一份存档'))
     if (ev.data === 'campaign-folder-error') notifyError(Error('无法读取存档文件夹，请直接选择 .save 文件'))

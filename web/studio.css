@@ -869,6 +869,15 @@ main {
     transform: translate(-50%, 0);
   }
 }
+#toast span, .save-target {
+  overflow-wrap: anywhere;
+}
+#toast button {
+  flex: none;
+  pointer-events: auto;
+  background: var(--surface);
+  color: var(--ink);
+}
 #toast.error {
   color: var(--accent-ink);
   background: var(--accent);

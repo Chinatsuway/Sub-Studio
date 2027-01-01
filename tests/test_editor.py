@@ -1293,6 +1293,31 @@ class EditorTests(unittest.TestCase):
             self.assertEqual(el.input_value(), text)
         self.assertTrue(p.locator('[data-component="Terminal"][data-field="welcomemessage0"]').is_checked())
 
+    def test_save_download_and_publish_destinations(self):
+        p = self.page
+        self.call("new", kind="Player", name="导出位置", discard=True)
+        p.locator('[data-action="save"]').click()
+        self.assertIn("Projects", p.locator(".save-target").inner_text())
+        p.locator("#confirm").click()
+        notice = p.locator("#toast")
+        p.locator("#publish-saved").wait_for()
+        project = self.editor.studio.library.projects / "导出位置.sub"
+        self.assertTrue(project.is_file())
+        self.assertIn(str(project), notice.inner_text())
+        self.assertIn("尚未导入游戏", notice.inner_text())
+        p.locator("#publish-saved").click()
+        self.assertIn("LocalMods", p.locator(".save-target").first.inner_text())
+        self.assertIn(str(project), p.locator("#modal").inner_text())
+        p.keyboard.press("Escape")
+        p.locator('[data-action="export"]').click()
+        p.locator('[data-menu="download"]').click()
+        self.assertIn("浏览器下载", p.locator(".save-target").inner_text())
+        with p.expect_download() as event:
+            p.locator("#confirm").click()
+        self.assertEqual(decode(event.value.path().read_bytes()).get("name"), "导出位置")
+        self.assertIn("已生成", notice.inner_text())
+        self.assertNotIn("已保存", notice.inner_text())
+
     def test_ship_sale_dialog_and_quick_save(self):
         p = self.page
         p.locator('[data-action="save"]').click()

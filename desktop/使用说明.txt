@@ -8,7 +8,8 @@ SubStudio
 3. 双击 SubStudio.exe。平时编辑蓝图可以关闭游戏。按 Esc 可跳过开场，按 F1 查看快捷键。
 
 打开蓝图库可以选择原版、已启用的 Mod 和本地蓝图。导入文件可读取 .sub 或单人、联机 .save。
-Ctrl+S 保存到 SubStudio 目录下的 Projects。要把作品交给其他玩家，使用保存旁的下拉菜单导出。
+Ctrl+S 保存到 SubStudio 目录下的 Projects，不会自动导入游戏。保存后可点击提示中的「导出至本地 Mod」，或从保存旁的下拉菜单导出。导出到游戏目录 LocalMods 后，在游戏的 Mod 菜单中启用。
+导出 .sub 或 Mod 压缩包时，桌面版会让你选择保存位置，写入完成后显示路径。网页版请在浏览器下载记录里查看结果。
 使用了外部贴图时请发完整的 Mod 压缩包，并告诉对方需要启用哪些 Mod。
 战役提取保留的原艇副本位于 Save\sub。更新 SubStudio 时请保留 Projects 和 Save 两个目录。
 

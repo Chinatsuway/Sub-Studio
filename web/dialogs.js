@@ -551,12 +551,23 @@ async function persist(mode, name, update = false, settings = {}) {
   if (mode === 'pack' || mode === 'export') {
     const file = name + (mode === 'pack' ? '.zip' : '.sub')
     download(response, file)
-    toast('已生成 ' + file)
+    if (!window.chrome?.webview) toast('已生成 ' + file + '，请在浏览器下载记录中查看结果。', false, 'download')
   } else {
     await app.refresh()
-    if (mode === 'publish' && settings.harbor?.enabled)
-      toast(`已导出「${name}」，请在 Home & Harbor 上方启用`)
-    else toast((mode === 'publish' ? '已导出本地 Mod · ' : '已保存项目 · ') + response.path)
+    if (mode === 'publish') {
+      const enable = settings.harbor?.enabled ? '请在游戏中启用并排在 Home & Harbor 上方' : '请在游戏的 Mod 菜单中启用'
+      toast(`已导出本地 Mod · ${response.path} · ${enable}`)
+    } else {
+      toast(`已保存项目 · ${response.path} · 尚未导入游戏`)
+      const notice = $('#toast')
+      notice.insertAdjacentHTML('beforeend', '<button id="publish-saved">导出至本地 Mod</button>')
+      on('#publish-saved', () => {
+        notice.hidden = true
+        if (response.session !== app.scene.session || response.revision !== app.scene.revision)
+          throw Error('蓝图已变化，请重新保存后导出。')
+        return save('publish', false, null, response.path)
+      })
+    }
   }
   close()
 }
@@ -573,7 +584,7 @@ export function askClose(name) {
     d.showModal()
   })
 }
-export async function save(mode = 'save', as = false, afterSave) {
+export async function save(mode = 'save', as = false, afterSave, savedPath) {
   const s = app.scene
   if (mode === 'save' && !as && s.project && s.project === s.mainName) {
     await persist('save', s.mainName)
@@ -587,7 +598,9 @@ export async function save(mode = 'save', as = false, afterSave) {
         : mode === 'export'
           ? '导出 .sub 文件'
           : '保存项目'
-  const folder = mode === 'publish' ? 'LocalMods' : mode === 'save' ? 'Projects' : ''
+  const destination = mode === 'publish' ? '游戏目录 · LocalMods，导出后需在游戏中启用'
+    : mode === 'save' ? 'SubStudio · Projects，仅保存项目，不会导入游戏'
+    : window.chrome?.webview ? '选择导出文件的保存位置' : '浏览器下载，不会导入游戏'
   const configurable =
     ['Player', 'Shuttle'].includes(s.mainKind) || (s.mainKind === 'OutpostModule' && mode !== 'export')
   const info = configurable ? await call('save_options', guard(s)) : null
@@ -598,8 +611,9 @@ export async function save(mode = 'save', as = false, afterSave) {
   const modal = dialog(
     title,
     `<label class="field">${mode === 'publish' ? '内容包与蓝图名称' : '蓝图名称'}<input autofocus id="save-name" maxlength="30" value="${esc(name)}"></label>
+    <p class="save-target">${icon('folder-open', 16)}${destination}</p>
+    ${savedPath ? `<p class="save-target">项目已保存：${esc(savedPath)}</p>` : ''}
     ${saveFields(info)}
-    ${folder && !info ? '<p class="save-target">' + icon('folder-open', 16) + folder + '</p>' : ''}
     ${update ? '<label class="row"><input type="checkbox" id="update-source">覆盖本地 Mod 原文件</label>' : ''}
     ${s.scope >= 0 ? '<p>包含主艇和关联潜艇</p>' : ''}
     ${s.issues.length ? '<p class="notice">检查提示 · ' + s.issues.length + ' 项</p>' : ''}`,
