@@ -650,6 +650,7 @@ export function properties() {
   })
 }
 async function persist(mode, name, settings = {}) {
+  const owner = $('#modal[open] .dialog-actions')
   const scene = app.scene,
     params = { ...guard(scene), name, ...settings }
   if (['Player', 'Shuttle'].includes(scene.mainKind)) {
@@ -667,6 +668,7 @@ async function persist(mode, name, settings = {}) {
   if (mode === 'publish') params.review = true
   const response = await call(mode === 'pack' ? 'export' : mode, { ...params, pack: mode === 'pack' })
   if (response.replacement) {
+    if (!owner?.isConnected) return
     const { name, path, files, removed, backup } = response.replacement
     const list = (items, verb) => items.map((file) =>
       `<li><strong>${verb}</strong><span>${esc(file)}</span></li>`
@@ -680,9 +682,10 @@ async function persist(mode, name, settings = {}) {
     )
     $('#modal .dialog-actions [data-action=close]').focus()
     on('#confirm', async () => {
+      const confirmation = $('#confirm')
       const result = await call('publish', { ...params, confirmation: response.confirmation })
       await app.refresh()
-      close()
+      if (confirmation.isConnected) close()
       published(result, settings)
     })
     return
@@ -706,7 +709,7 @@ async function persist(mode, name, settings = {}) {
       })
     }
   }
-  close()
+  if (owner?.isConnected) close()
 }
 function published(response, settings) {
   if (response.unchanged) return toast('本地 Mod 已是最新版本')
@@ -730,7 +733,12 @@ export function askClose(name) {
 export async function save(mode = 'save', as = false, afterSave, savedPath) {
   const s = app.scene
   if (mode === 'save' && !as && s.project && s.project === s.mainName) {
-    await persist('save', s.mainName)
+    app.saving = persist('save', s.mainName)
+    try {
+      await app.saving
+    } finally {
+      app.saving = null
+    }
     return afterSave?.()
   }
   const title =

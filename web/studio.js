@@ -972,6 +972,7 @@ async function action(a, el) {
 async function finishEditing() {
   document.activeElement?.blur()
   if (pendingEdit) await pendingEdit
+  if (app.saving) await app.saving
 }
 let deciding = false
 async function closeDocument(host) {

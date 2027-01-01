@@ -1418,11 +1418,24 @@ class EditorTests(unittest.TestCase):
         p.locator("#save-recommendedcrewsizemax").fill("12")
         p.locator("#confirm").click()
         p.locator("#modal").wait_for(state="hidden")
+        pending = []
+
+        def hold_save(route):
+            if route.request.method == "POST" and route.request.post_data_json.get("action") == "save":
+                pending.append(route)
+            else:
+                route.continue_()
+
+        p.route("**/api", hold_save)
         self.board.focus()
-        p.keyboard.press("Control+s")
-        self.wait_state(dirty=False)
-        self.assertFalse(p.locator("#modal").is_visible())
-        p.locator('[data-action="save"]').click()
+        with self.edit():
+            with p.expect_request(lambda req: req.url.endswith("/api") and req.method == "POST"
+                                  and req.post_data_json.get("action") == "save"):
+                p.keyboard.press("Control+s")
+            self.assertFalse(p.locator("#modal").is_visible())
+            p.locator('[data-action="save"]').click()
+            pending[0].continue_()
+        self.assertFalse(self.state()["dirty"])
         self.assertEqual(p.locator("#save-price").input_value(), "28450")
         self.assertTrue(p.locator("#save-ismanuallyoutfitted").is_checked())
         self.assertEqual(p.locator("#save-recommendedcrewsizemin").input_value(), "8")
