@@ -1,6 +1,6 @@
 import os
 import unittest
-from copy import deepcopy
+from copy import copy, deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -134,6 +134,56 @@ class CircuitTests(unittest.TestCase):
         apply(draft, self.catalog, [dict(lock, attrs={"Locked": False}), delay], copy_on_write=True)
         self.assertEqual(draft.find("Item/DelayComponent").get("Delay"), "8")
         self.assertEqual(self.root.find("Item/DelayComponent").get("Delay"), "2")
+
+    def test_effective_lock_matches_the_active_prefab(self):
+        saved = self.root.find("Item/CircuitBox")
+        saved.set("Locked", " True ")
+        self.assertTrue(self.scene().circuit(1)["locked"])
+        change = dict(op="set", id=2, component="DelayComponent", attrs={"Delay": 4})
+        with self.assertRaisesRegex(ValueError, "锁定"):
+            apply(self.root, self.catalog, [change])
+
+        saved.set("Locked", "false")
+        catalog = copy(self.catalog)
+        prefab = dict(catalog.prefabs["circuitbox"], isOverride=True)
+        definition = deepcopy(catalog.definitions["circuitbox"])
+        definition.find("CircuitBox").set("Locked", "true")
+        catalog.prefabs = dict(catalog.prefabs, circuitbox=prefab)
+        catalog.definitions = dict(catalog.definitions, circuitbox=definition)
+        self.assertTrue(Scene(self.root, catalog).circuit(1)["locked"])
+        for op in (change, circuit("remove", component=2)):
+            with self.assertRaisesRegex(ValueError, "锁定"):
+                apply(self.root, catalog, [op])
+        unlock = dict(op="set", id=1, component="CircuitBox", attrs={"Locked": False})
+        result = apply(self.root, catalog, [unlock, change])
+        self.assertEqual(result["overrideChanges"], [1])
+        self.assertFalse(Scene(self.root, catalog).circuit(1)["locked"])
+
+    def test_mirrored_locked_box_keeps_layout_and_remaps_backing_items(self):
+        apply(self.root, self.catalog, [
+            circuit("add", identifier="notcomponent", position=[120, 0]),
+            connect(2, 3),
+            dict(op="set", id=1, component="CircuitBox", attrs={"Locked": True}),
+        ])
+        original = self.scene().circuit(1)
+        for axis in ("x", "y"):
+            with self.subTest(axis=axis):
+                draft = _fork(self.root)
+                mirror = dict(op="mirror", id=1, axis=axis, position=128)
+                result = apply(draft, self.catalog, [mirror], copy_on_write=True)
+                mapping = result["arrangements"][0]["copies"]
+                scene = Scene(decode(encode(draft)), self.catalog)
+                self.assertEqual(scene.circuit(1), original)
+                box = scene.circuit(mapping[1])
+                self.assertTrue(box["locked"])
+                self.assertEqual(box["labels"], original["labels"])
+                self.assertEqual(box["components"], [dict(c, id=mapping[c["id"]]) for c in original["components"]])
+                for wire, clone in zip(original["wires"], box["wires"], strict=True):
+                    for end in ("from", "to"):
+                        self.assertEqual(clone[end], [mapping[wire[end][0]], wire[end][1]])
+                    if wire["wire"]:
+                        self.assertEqual(clone["wire"], mapping[wire["wire"]])
+                        self.assertEqual(scene.get(clone["wire"])["parent"], mapping[1])
 
     def test_atomic_preview_and_restore(self):
         home = Path(self.enterContext(TemporaryDirectory()))

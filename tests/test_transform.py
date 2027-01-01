@@ -90,6 +90,35 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(effective_rect(group[4], self.catalog), effective_rect(group[5], self.catalog))
         self.assertEqual(group[4].get("linked"), "5")
 
+    def test_circuit_internals_move_with_the_box_without_rotating_or_resizing(self):
+        for locked in ("true", "false"):
+            with self.subTest(locked=locked):
+                group = self.transform(
+                    f"""
+                    <Submarine>
+                      <Item ID="1" identifier="box" rect="-50,10,20,20">
+                        <ItemContainer contained="2"/><ItemContainer contained="3"/>
+                        <CircuitBox Locked="{locked}"><Component id="0" position="81,17" backingitemid="0,0"/></CircuitBox>
+                      </Item>
+                      <Item ID="2" identifier="label" rect="-50,10,20,20" Rotation="20">
+                        <ItemLabel TextScale="0.8"/><LightComponent Range="180"/>
+                      </Item>
+                      <Item ID="3" identifier="wire" rect="-50,10,20,20"><Wire Width="0.4"/></Item>
+                      <Item ID="4" identifier="fixed" rect="30,10,20,20"/>
+                    </Submarine>""",
+                    [2, 1, 4],
+                    rotation=90,
+                    scale=2,
+                )
+                self.assertEqual(effective_rect(group[1], self.catalog), [-20, 100, 40, 40])
+                self.assertEqual(group[1].find("CircuitBox/Component").get("position"), "81,17")
+                for n in (2, 3):
+                    self.assertEqual(effective_rect(group[n], self.catalog), [-10, 90, 20, 20])
+                self.assertEqual(group[2].get("Rotation"), "20")
+                self.assertEqual(group[2].find("ItemLabel").get("TextScale"), "0.8")
+                self.assertEqual(group[2].find("LightComponent").get("Range"), "180")
+                self.assertEqual(group[3].find("Wire").get("Width"), "0.4")
+
     def test_resizable_dimensions_flips_and_legacy_hulls(self):
         group = self.transform(
             """
@@ -109,6 +138,20 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(effective_rect(group[2], self.catalog), [-60, -90, 120, 60])
         self.assertEqual(group[2].get("Oxygen"), "3600")
         self.assertEqual(effective_rect(group[3], self.catalog), [-8, 8, 16, 16])
+
+    def test_rotation_respects_sprite_flip_permissions(self):
+        self.catalog.prefabs["wall"]["canFlipX"] = False
+        group = self.transform(
+            """
+        <Submarine>
+          <Structure ID="1" identifier="wall" rect="0,20,20,20" Rotation="5" flippedx="true"/>
+          <Structure ID="2" identifier="wall" rect="40,20,20,20" Rotation="5" flippedx="true" flippedy="true"/>
+        </Submarine>""",
+            [1, 2],
+            rotation=10,
+        )
+        self.assertEqual(group[1].get("Rotation"), "15")
+        self.assertEqual(group[2].get("Rotation"), "-5")
 
     def test_small_scale_keeps_narrow_gaps_and_crops_painted_cells(self):
         group = self.transform(

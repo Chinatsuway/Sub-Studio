@@ -1,4 +1,4 @@
-from collections import Counter
+from collections import Counter, defaultdict
 from math import cos, radians, sin
 
 import edits
@@ -28,7 +28,15 @@ def _group(batch, op):
     pivot = tuple((min(axis) + max(axis)) / 2 for axis in zip(*centers))
     chosen = set(members)
     members.extend(n for n, count in ends.items() if count >= 2 and n in batch.entities and n not in chosen)
-    return members, pivot
+    targets = []
+    contents = defaultdict(list)
+    for n in members:
+        owner = batch.circuit_owners.get(n)
+        if owner in chosen:
+            contents[owner].append(n)
+        else:
+            targets.append(n)
+    return targets, pivot, contents
 
 
 def _settings(e, catalog):
@@ -96,8 +104,11 @@ def _rotate(batch, n, prefab, definition, delta, attrs):
     ):
         return
     base = edits._number(edits._get(e, "rotation", 0), "Rotation")
-    if e.tag == "Structure" and _yes(edits._get(e, "flippedx")) != _yes(edits._get(e, "flippedy")):
-        delta = -delta
+    if e.tag == "Structure":
+        flip_x = prefab.get("canFlipX", True) and _yes(edits._get(e, "flippedx"))
+        flip_y = prefab.get("canFlipY", True) and _yes(edits._get(e, "flippedy"))
+        if flip_x != flip_y:
+            delta = -delta
     if "turret" in prefab:
         key = batch.catalog.key(e.tag, edits._get(e, "identifier"))
         turret = edits._turret_settings(e, batch.catalog, key, prefab)
@@ -114,7 +125,7 @@ def transform(batch, op):
     delta = edits._number(op.get("rotation", 0), "旋转角度")
     if factor <= 0:
         raise ValueError("缩放倍率应大于 0")
-    members, (px, py) = _group(batch, op)
+    members, (px, py), box_contents = _group(batch, op)
     data = {n: _settings(batch.entities[n], batch.catalog) for n in members}
     if factor != 1:
         scales = [settings[0] for settings in data.values()]
@@ -154,10 +165,15 @@ def transform(batch, op):
         x, y = center(resized)
         dx, dy = int(tx - x), int(ty - y)
         connected = {wid for wid, _ in edits._wire_ends(e)}
-        if connected.difference(data):
+        external = connected.difference(data)
+        if external or n in box_contents:
             ox, oy = edits._center(rect)
             nx, ny = edits._center(resized)
-            batch._shift_wires({n} | connected.intersection(data), nx + dx - ox, ny + dy - oy)
+            shift_x, shift_y = nx + dx - ox, ny + dy - oy
+            if external:
+                batch._shift_wires({n} | connected.intersection(data), shift_x, shift_y)
+            if n in box_contents and (shift_x or shift_y):
+                batch.move(dict(ids=box_contents[n], dx=shift_x, dy=shift_y))
         if dx or dy:
             edits._translate(e, dx, dy)
         if nodes:

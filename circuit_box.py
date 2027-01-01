@@ -3,7 +3,7 @@ import xml.etree.ElementTree as ET
 from typing import NamedTuple
 
 from edits import (
-    _check_connection, _child, _children, _csv, _get, _integer, _number,
+    _check_connection, _child, _children, _circuit_locked, _csv, _get, _integer, _number,
     _require_wire_slot, _set, _slots, _write_slots, describe,
 )
 
@@ -49,7 +49,8 @@ def _backing(node, containers):
 
 
 def read(scene, item):
-    box = _child(scene.elements[item["id"]], "circuitbox")
+    element = scene.elements[item["id"]]
+    box = _child(element, "circuitbox")
     containers = item["containers"]
     modules, entries, wires, notes = {}, [], [], []
     texts = scene.catalog.texts
@@ -86,7 +87,7 @@ def read(scene, item):
                           header=header, body=body, title=texts.get(header.lower(), header),
                           text=texts.get(body.lower(), body)))
     return dict(
-        locked=_get(box, "locked").lower() == "true",
+        locked=_circuit_locked(element, scene.catalog),
         input=_vector(_child(box, "inputnode"), "pos", [-512, 0]),
         output=_vector(_child(box, "outputnode"), "pos", [512, 0]),
         labels=labels,
@@ -113,7 +114,7 @@ class Circuit:
         self.box = _child(self.item, "circuitbox")
         if self.box is None:
             raise ValueError(f"#{self.id} 没有电路盒")
-        if _get(self.box, "locked").lower() == "true":
+        if _circuit_locked(self.item, batch.catalog):
             raise ValueError(f"电路盒 #{self.id} 已锁定")
         self.containers = describe(self.item, batch.catalog)["containers"]
         self.components = {_backing(node, self.containers): node for node in _children(self.box, "component")}

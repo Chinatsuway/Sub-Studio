@@ -333,7 +333,6 @@ export class View {
     }
     const hits = []
     const transparent = []
-    const selected = []
     for (const e of this.order) {
       if (!this.selectable(e)) continue
       const pad = (e.wire ? 4 : e.kind === 'WayPoint' ? 6 : 1) / this.zoom
@@ -344,10 +343,7 @@ export class View {
       const part = this.art.hit(e, this.prefabs[e.key], wx, wy, pad)
       if (!part) continue
       if (part.tint[3]) hits.push(e)
-      else if (this.mode !== 'clean') {
-        if (!cycle && this.selection.has(e.id)) selected.push(e)
-        else transparent.push(e)
-      }
+      else if (this.mode !== 'clean') transparent.push(e)
     }
     const rank = (e) =>
       e.kind === 'Gap' || e.kind === 'WayPoint'
@@ -364,7 +360,9 @@ export class View {
               ? 2
               : 3
     hits.sort((a, b) => rank(a) - rank(b))
-    return transparent.length || selected.length ? selected.concat(hits, transparent) : hits
+    if (!transparent.length) return hits
+    const start = cycle ? -1 : transparent.findIndex((e) => this.selection.has(e.id))
+    return start < 0 ? hits.concat(transparent) : transparent.slice(start).concat(hits, transparent.slice(0, start))
   }
   background(g) {
     const { w, h, zoom: z } = this

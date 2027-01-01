@@ -328,7 +328,15 @@ def _pin_records(element, catalog):
 
 
 def _use_saved_values(element, prefab):
-    return bool(prefab.get("isOverride")) == (_get(element, "isoverride").lower() == "true")
+    return bool(prefab.get("isOverride")) == (_get(element, "isoverride").strip().lower() == "true")
+
+
+def _circuit_locked(item, catalog):
+    key = catalog.key("Item", _get(item, "identifier"))
+    source = _child(catalog.definitions.get(key), "circuitbox")
+    use_saved = source is None or _use_saved_values(item, catalog.prefabs.get(key, {}))
+    saved = _child(item, "circuitbox") if use_saved else None
+    return _get(saved, "locked", _get(source, "locked")).strip().lower() == "true"
 
 
 def _full_turn(limits):
@@ -1133,8 +1141,11 @@ def _attrs(element, values, *, meta=False, definition=None):
             if not 0.01 <= width <= 10:
                 raise ValueError("电线宽度应在 0.01 至 10 之间")
             value = str(width)
-        elif element.tag.lower() == "wire" and field in ("usespritedepth", "noautolock", "locked"):
-            value = value.lower()
+        elif (
+            element.tag.lower() == "wire" and field in ("usespritedepth", "noautolock", "locked")
+            or element.tag.lower() == "circuitbox" and field == "locked"
+        ):
+            value = value.strip().lower()
             if value not in ("true", "false"):
                 raise ValueError(f"{key} 应为 true 或 false")
         elif element.tag.lower() == "pump" and field in {"maxflow", "flowpercentage"}:
@@ -1752,7 +1763,7 @@ class _Batch:
             return
         n = self._resolve(op["id"])
         owner = self.circuit_owners.get(n)
-        if owner is not None and _get(_child(self.entities[owner], "circuitbox"), "locked").lower() == "true":
+        if owner is not None and _circuit_locked(self.entities[owner], self.catalog):
             raise ValueError(f"#{n} 所在的电路盒已锁定")
         e = self._writable(n)
         definition = _definition(e, self.catalog) if e.tag in {"Item", "Structure"} else None
@@ -1814,9 +1825,8 @@ class _Batch:
             e.attrib.update(proposed.attrib)
         if sync and e.tag == "Item":
             prefab = self.catalog.prefabs[self.catalog.key("Item", _get(e, "identifier"))]
-            current = prefab.get("isOverride", False)
-            if current != (_get(e, "isoverride").lower() == "true"):
-                _set(e, "isoverride", "true" if current else None)
+            if not _use_saved_values(e, prefab):
+                _set(e, "isoverride", "true" if prefab.get("isOverride") else None)
                 self.override_changes.add(n)
         self.changed.add(n)
 

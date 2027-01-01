@@ -111,7 +111,7 @@ class TransparentItemTests(unittest.TestCase):
         p = self.page
         wall, box = self.add_entities(
             dict(op="add", kind="Structure", identifier="bwbc", rect=[-120, 90, 260, 210]),
-            dict(op="add", identifier="junctionbox", x=0, y=0, attrs=dict(SpriteColor="0,0,0,0", Rotation=45)),
+            dict(op="add", identifier="junctionbox", x=0, y=0, attrs=dict(SpriteColor="0,0,0,0", SpriteDepth=0.1, Rotation=45)),
         )
         point = center(self.inspect(box)["rect"])
         self.focus()
@@ -130,6 +130,14 @@ class TransparentItemTests(unittest.TestCase):
         self.focus("clean")
         self.drag([20, -35], [36, -51], "Control", "Alt")
         self.wait_state(selected=[wall])
+        (other,) = self.add_entities(
+            dict(op="add", identifier="junctionbox", x=0, y=0, attrs=dict(SpriteColor="0,0,0,0", SpriteDepth=0.4))
+        )
+        self.focus()
+        for target in (box, other, wall):
+            p.mouse.click(*self.screen(point), button="right")
+            p.locator('[data-menu="select-under"]').click()
+            self.wait_state(selected=[target])
 
     def test_scrolling_preserves_texture_hit_testing(self):
         p = self.page
